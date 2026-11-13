@@ -32,6 +32,9 @@ mod store;
 mod ui;
 mod update;
 mod wifi;
+// Branché par le jumelage (2.1), en cours : retirer `allow` quand il s'en servira.
+#[allow(dead_code)]
+mod wire;
 
 use crate::i18n::t;
 use doc::{Doc, Style};

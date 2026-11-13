@@ -17,6 +17,7 @@ crosswords = { git = "https://github.com/XNinety9/CrossWords", tag = "v1.1.0", v
 escpos = { version = "0.20.0", features = ["graphics"] }
 feed-rs = "3.0.0"
 image = "0.25"
+png = "0.18"
 libc = "0.2"
 minisign-verify = "0.3"
 qrcode = { version = "0.14.1", default-features = false }

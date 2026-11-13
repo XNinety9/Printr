@@ -1719,6 +1719,7 @@ dependencies = [
  "libc",
  "minisign",
  "minisign-verify",
+ "png",
  "qrcode",
  "rand 0.10.3",
  "rpassword",

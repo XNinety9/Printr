@@ -237,15 +237,19 @@ limit is exceeded:
 
 | Item | Limit |
 | --- | --- |
-| Decompressed payload | 2 MB |
 | Operations | 4,000 |
-| Line of text | 256 characters |
+| Line of text | 256 characters, then cut to the width of its style on this printer |
 | Text size | 1 to 8 |
 | Image width | at most `paper_dots` |
 | Image height | 4,000 dots each, 12,000 in total |
-| Image format | 1-bit grayscale PNG only, decoded with size limits |
-| QR data | 1 KB |
-| Feeds | 50 in total |
+| Image format | 1-bit grayscale PNG of at most 512 KB, decoded within its stated size |
+| QR code | 1 KB of data, size 1 to 16 |
+| Ticket length | about 2 m (15,000 dots, as estimated by `height_dots`) |
+| Unknown operation or field | refused, not ignored |
+
+Text is normalized again on arrival for the local code page, so control characters such as ESC
+or GS, which would open ESC/POS commands, never reach the printer. A dithered 512 × 400 photo is
+about 30 KB on the wire, so it goes as an attachment.
 
 It never follows a URL and never runs a block.
 
