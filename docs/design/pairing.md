@@ -77,9 +77,9 @@ A family's traffic stays far below these limits. Subscribing does not count as p
 
 Each instance creates, on first need:
 
-- an **Ed25519 identity key**, stored in `identity.key` in the data directory (PKCS#8, mode 0600). It
-  signs the pairing handshake. Its fingerprint (the first 8 bytes of SHA-256, in base32, as
-  `ABCD-EFGH-IJKL`) identifies the instance in the app.
+- an **Ed25519 identity key**, which signs the pairing handshake. Its fingerprint (the first 10
+  bytes of the SHA-256 of its public key, in base32, shown as `ABCD-EFGH-IJKL-MNOP`) identifies the
+  instance in the app and in the protocol.
 - an **instance name** chosen by the admin (“Home”, “Sophie's”), which is shown to peers.
 
 Pairing derives one **pair key** of 32 bytes. Both sides store it. It encrypts and authenticates
@@ -89,8 +89,11 @@ Ed25519, ChaCha20-Poly1305 and HKDF-SHA256 come from `ring`, which Printr alread
 comes from `x25519-dalek`, because `ring` cannot save an X25519 private key, and a pending invitation
 must survive a restart (automatic updates restart Printr).
 
-Backups (`backup.rs`) include the identity key and the pairs, so a restored instance stays paired.
-The backup screen already warns that backups contain secrets.
+The identity key (PKCS#8), the pairs and their keys, and the pending invitations are stored in
+`printr.json` under `pairing`, next to the password hashes and session tokens, which are just as
+sensitive (mode 0660, shared with the `printr` group only). Backups (`backup.rs`) therefore include
+them, so a restored instance stays paired. Restoring the same backup on two machines at once would
+give them the same identity, which is why restoring is meant for replacing a machine.
 
 ## Pairing handshake
 
@@ -112,37 +115,40 @@ ticket printed with a QR code and posted in an envelope.
  and a 6-digit check code
  admin accepts
  POST R: seal(K_inv, Accept) ────▶
-   Accept = {name, caps, versions, topics} signed by A
+   Accept = {name, caps, version} signed by A
                                                                     shows the same 6-digit code
  pair key = HKDF(X25519(eA, eB), transcript)  ==  pair key = HKDF(X25519(eB, eA), transcript)
 ```
 
 1. **Invitation.** A's admin clicks *Invite a Printr*. A generates a random 128-bit secret `s` and an
-   ephemeral X25519 key `eA`. The invitation is the text `printr1:` followed by base32 of:
-   - the protocol version;
-   - the server URL;
-   - A's Ed25519 public key;
-   - `eA`'s public key;
-   - `s`.
+   ephemeral X25519 key `eA`. The invitation is the text `PRINTR1:` followed by base32 of:
+   - the code format version (1 byte);
+   - the length of the server URL (1 byte), then the URL, left out when it is the default server;
+   - A's Ed25519 public key (32 bytes);
+   - `eA`'s public key (32 bytes);
+   - `s` (16 bytes).
 
-   It is about 140 characters long, and the app also shows it as a QR code and can print it. It
+   It is about 140 characters long, in capitals so that a QR code stores it compactly. It is read
+   regardless of case, spaces and dashes. The app also shows it as a QR code and can print it. It
    expires after 24 h or after one use. `s` and `eA` are kept in `Data.invitations` until then, so a
    restart does not kill it, and the admin can cancel it.
 2. **Hello.** B's admin pastes or scans the invitation. B generates `eB` and publishes on the
-   rendezvous topic `R = base32(HKDF(s, "printr pairing rendezvous"))`. The message is a *Hello*,
-   signed with B's identity key and sealed with `K_inv = HKDF(s, "printr pairing key")`. It
-   contains:
+   rendezvous topic `R = "r" + base32(HKDF(s, "printr pairing rendezvous"))`. The message is a
+   *Hello*, sealed with `K_inv = HKDF(s, "printr pairing key")` (ChaCha20-Poly1305). Inside, its body
+   is kept as the exact JSON text that B's identity key signed. It contains:
    - B's identity and ephemeral public keys;
    - B's name;
    - B's capabilities (see [Messages](#messages));
    - the protocol versions B supports.
 3. **Check and accept.** A opens it, verifies the signature, and shows the request with a
-   **6-digit check code** taken from the hash of the transcript. A's admin accepts. A publishes an
-   *Accept* on `R`, built the same way: A's name, capabilities, chosen protocol version, and the
-   directed topic names.
+   **6-digit check code** taken from the hash of the invitation and the Hello. A's admin accepts.
+   A publishes an *Accept* on `R`, built the same way and signed with A's identity key: A's name,
+   capabilities and chosen protocol version. B checks that signature against the key in the
+   invitation, so only A can answer.
 4. **Pair key.** Both sides compute
    `pair_key = HKDF(X25519(eA, eB), salt = SHA-256(transcript), info = "printr pair v1")`, where the
-   transcript is the invitation followed by Hello and Accept. B shows the same check code. Admins
+   transcript is the invitation, the Hello body and the Accept body, each preceded by its length. B
+   shows its check code as soon as it sends the Hello. Admins
    who want certainty compare the codes on the phone. That catches a leaked invitation used by
    someone else first.
 
@@ -152,7 +158,8 @@ right person used it.
 ### Topics
 
 Each direction of a pair has its own topic, derived from the pair key:
-`topic(A→B) = "p" + base32(HKDF(pair_key, "topic " + A_fp + ">" + B_fp))[..26]`.
+`topic(A→B) = "p" + base32(HKDF(pair_key, "printr topic " + A_fp + ">" + B_fp))`, with 16 bytes of
+output, in lower case (27 characters).
 
 - **Unguessable**: about 128 bits.
 - **Unlinkable**: two pairs share nothing, and the server cannot tell which topics belong to the
@@ -178,15 +185,16 @@ version (1 byte, = 1) | nonce (12 bytes, random) | ChaCha20-Poly1305(pair_key, n
 
 - **The associated data `ad`** is `"printr" | version | sender fingerprint | recipient fingerprint`,
   so a message cannot be replayed in the other direction or to another pair.
-- **The payload** is deflate-compressed JSON (`flate2`, already a dependency).
+- **The payload** is deflate-compressed JSON (`flate2`, already a dependency). It is refused if it
+  is larger than 2 MB once decompressed, or if the envelope is larger than 3 MB.
 - **Envelopes up to 3,900 bytes** are published as the message body. **Larger ones** are uploaded
   as an attachment (`PUT` with a `Filename` header). The recipient downloads the attachment and
   handles it the same way.
 - **Anything that fails to decrypt is dropped silently**: a stranger who learned a topic can only send
   noise.
 - **Every payload carries a random 128-bit `id` and a `sent` time.** The recipient keeps the ids seen
-  in the last 7 days and drops duplicates (retries, replays). It also drops anything sent more than
-  7 days ago.
+  in the last 7 days and drops duplicates (retries, replays): a duplicate ticket is acknowledged again, never printed twice.
+  It also drops anything sent more than 7 days ago, or dated more than a day ahead.
 
 ### Payload types
 

@@ -253,6 +253,9 @@ pub struct Data {
     /// l'administrateur le termine (les installations existantes ne le voient pas).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wizard_pending: bool,
+    /// Jumelage avec d'autres instances : identité, pairs, invitations en cours.
+    #[serde(default, skip_serializing_if = "crate::pairing::PairingData::is_empty")]
+    pub pairing: crate::pairing::PairingData,
 }
 
 impl Data {

@@ -32,7 +32,9 @@ mod store;
 mod ui;
 mod update;
 mod wifi;
-// Branché par le jumelage (2.1), en cours : retirer `allow` quand il s'en servira.
+// Jumelage (2.1), en cours : retirer `allow` quand le serveur s'en servira.
+#[allow(dead_code)]
+mod pairing;
 #[allow(dead_code)]
 mod wire;
 
