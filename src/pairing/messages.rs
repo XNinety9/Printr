@@ -75,6 +75,11 @@ pub enum Reason {
     Invalid,
     NotAllowed,
     Unsupported,
+    /// Accepté, mais l'impression a échoué (imprimante absente trop longtemps, par exemple).
+    Failed,
+    /// Un motif d'une version plus récente.
+    #[serde(other)]
+    Other,
 }
 
 /// Ce qu'on tire d'un message déchiffré.
@@ -187,5 +192,11 @@ mod tests {
         // Un champ inconnu dans un type connu est ignoré : une version plus récente peut en ajouter.
         let ack = serde_json::json!({ "type": "ack", "id": "a", "sent": now, "ticket": "t", "status": "printed", "extra": 1 });
         assert!(matches!(Payload::parse(ack).unwrap(), Parsed::Known(Payload::Ack { .. })));
+        // Un motif de refus inconnu ne fait pas perdre l'accusé.
+        let ack = serde_json::json!({ "type": "ack", "id": "a", "sent": now, "ticket": "t", "status": "refused", "reason": "too_sunny" });
+        assert!(matches!(
+            Payload::parse(ack).unwrap(),
+            Parsed::Known(Payload::Ack { reason: Some(Reason::Other), .. })
+        ));
     }
 }

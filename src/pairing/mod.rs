@@ -125,6 +125,26 @@ impl Peer {
     }
 }
 
+/// Un ticket envoyé à une instance jumelée, ou reçu d'elle, dans l'historique.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    /// Empreinte du pair.
+    pub peer: String,
+    /// Son nom à ce moment-là.
+    pub name: String,
+    /// Envoyé (`true`) ou reçu.
+    pub sent: bool,
+    /// Identifiant du ticket dans le protocole.
+    pub message: String,
+    /// Où il en est chez le destinataire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<messages::Status>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<messages::Reason>,
+}
+
 /// Le jumelage, tel qu'enregistré dans les données (`Data::pairing`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct PairingData {

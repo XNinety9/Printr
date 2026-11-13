@@ -80,6 +80,7 @@ impl crate::update::Host for App {
             errors: Vec::new(),
             blocks: Vec::new(),
             paper_mm: None,
+            pairing: None,
         });
         let _ = store.save();
         eprintln!("{}", tr!("mise à jour : redémarrage sur printr {}", "update: restarting on printr {}", update.to));
@@ -103,6 +104,22 @@ struct Pending {
     since: DateTime<Utc>,
     /// Longueur du ticket, comptée sur le rouleau quand il sort.
     paper_mm: u32,
+}
+
+/// Un ticket prêt à imprimer, avec ce qu'il faut pour l'historique.
+pub struct Built<'a> {
+    pub doc: crate::doc::Doc,
+    pub cut: bool,
+    /// Blocs en échec, déjà formatés.
+    pub errors: Vec<String>,
+    /// Types des blocs (« sudoku », « météo »…), pour le bilan du mois.
+    pub blocks: Vec<String>,
+    /// Liste de courses à vider de ce qui y figurait à cette heure-là, une fois imprimé.
+    pub clear_shopping_before: Option<DateTime<Utc>>,
+    pub by: &'a str,
+    pub label: &'a str,
+    /// Ticket reçu d'une instance jumelée.
+    pub pairing: Option<crate::pairing::Exchange>,
 }
 
 /// Résultat d'une impression, renvoyé à l'interface.
@@ -282,6 +299,7 @@ impl App {
             errors: vec![error],
             blocks: Vec::new(),
             paper_mm: None,
+            pairing: None,
         });
         if let Err(e) = store.save() {
             eprintln!("{}", tr!("historique non enregistré : {e:#}", "history not saved: {e:#}"));
@@ -295,13 +313,30 @@ impl App {
         let (doc, reports) = ticket.build(&Ctx::web(false), &mut Silent);
         let errors: Vec<String> =
             reports.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{} : {e}", r.label))).collect();
+        let clears_shopping = ticket.blocks.iter().any(|b| matches!(b, Block::Shopping { clear: true, .. }));
+        self.print_built(Built {
+            doc,
+            cut: ticket.cut,
+            errors,
+            blocks: ticket.blocks.iter().map(|b| b.name().to_owned()).collect(),
+            clear_shopping_before: clears_shopping.then_some(started),
+            by,
+            label,
+            pairing: None,
+        })
+    }
+
+    /// Imprime un ticket déjà construit (ici, ou par une instance jumelée) et le note dans
+    /// l'historique ; file d'attente si l'imprimante est absente.
+    pub fn print_built(&self, built: Built) -> Printed {
+        let Built { doc, cut, errors, blocks, clear_shopping_before, by, label, pairing } = built;
         let mut stalled = false;
         let mut busy = false;
         let at = Utc::now();
         let paper_mm = (doc.height_dots() as f64 * 25.4 / 180.0).round() as u32;
         // Gardé jusqu'à l'historique : un envoi en suspens y est noté avant qu'on puisse le solder.
         let printer = self.printer.lock().unwrap_or_else(|e| e.into_inner());
-        let (failure, queued) = match crate::output::render(&doc, ticket.cut) {
+        let (failure, queued) = match crate::output::render(&doc, cut) {
             Err(e) => (Some(format!("{e:#}")), None),
             Ok(bytes) => {
                 // Un ticket précédent encore en suspens : celui-ci attend son tour dans la file. Plus de
@@ -365,8 +400,9 @@ impl App {
                 .cloned()
                 .chain(stalled.then(|| crate::output::Stalled::message().to_owned()))
                 .collect(),
-            blocks: ticket.blocks.iter().map(|b| b.name().to_owned()).collect(),
+            blocks,
             paper_mm: Some(paper_mm),
+            pairing,
         });
         // Liste de courses imprimée avec `clear` : on retire ce qui y figurait (pas ce qui a été
         // ajouté pendant l'impression). Un ticket en attente ne vide rien : la liste peut encore servir.
@@ -375,7 +411,7 @@ impl App {
         if printed_now && !stalled {
             store.data.paper.consume(paper_mm);
         }
-        if printed_now && ticket.blocks.iter().any(|b| matches!(b, Block::Shopping { clear: true, .. })) {
+        if let Some(started) = clear_shopping_before.filter(|_| printed_now) {
             store.data.shopping.retain(|item| item.added > started);
         }
         if let Err(e) = store.save() {

@@ -208,6 +208,9 @@ pub struct HistoryEntry {
     /// Longueur de papier, en millimètres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper_mm: Option<u32>,
+    /// Ticket envoyé à une instance jumelée, ou reçu d'elle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<crate::pairing::Exchange>,
 }
 
 /// Un article de la liste de courses partagée.
