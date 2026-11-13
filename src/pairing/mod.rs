@@ -6,7 +6,9 @@
 
 pub mod crypto;
 pub mod handshake;
+pub mod messages;
 pub mod ntfy;
+pub mod rules;
 
 use anyhow::Result;
 use base64::Engine;
