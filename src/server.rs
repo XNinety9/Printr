@@ -411,7 +411,11 @@ impl App {
             {
                 entry.errors.retain(|m| m != crate::output::Stalled::message());
                 match &outcome {
-                    Ok(()) => entry.printed_at = Some(Utc::now()),
+                    Ok(()) => {
+                        // Un ticket sorti de la file d'attente n'était pas encore marqué réussi.
+                        entry.ok = entry.ok || entry.errors.is_empty();
+                        entry.printed_at = Some(Utc::now());
+                    }
                     Err(reason) => {
                         entry.ok = false;
                         entry.errors.insert(0, reason.clone());
@@ -457,6 +461,8 @@ impl App {
             }
             // Sorti tout de suite (pas en suspens) : compté sur le rouleau.
             let mut out_now = false;
+            // Confié à l'imprimante mais pas encore sorti : `settle_pending` finira l'historique.
+            let mut stalled = false;
             let outcome = if job.at < limit {
                 Err(tr!(
                     "abandonné : imprimante absente pendant plus de {} h",
@@ -477,9 +483,19 @@ impl App {
                         // attendent qu'il soit sorti.
                         Err(e) if e.is::<crate::output::Stalled>() => {
                             if let Some(done) = e.downcast_ref::<crate::output::Stalled>().and_then(|s| s.take()) {
+                                // L'heure de l'entrée de l'historique : c'est par elle que
+                                // `settle_pending` la retrouve.
+                                let at = self
+                                    .lock_store()
+                                    .data
+                                    .history
+                                    .iter()
+                                    .find(|e| e.queued.as_deref() == Some(&job.id))
+                                    .map(|e| e.at);
+                                stalled = true;
                                 *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
                                     done,
-                                    at: None,
+                                    at,
                                     label: job.label.clone(),
                                     since: Utc::now(),
                                     paper_mm: self.queued_paper_mm(&job.id),
@@ -503,6 +519,7 @@ impl App {
                 entry.queued = None;
                 paper_mm = entry.paper_mm.unwrap_or(0);
                 match &outcome {
+                    Ok(()) if stalled => entry.errors.push(crate::output::Stalled::message().to_owned()),
                     Ok(()) => {
                         entry.ok = entry.errors.is_empty();
                         entry.printed_at = Some(Utc::now());

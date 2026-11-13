@@ -28,6 +28,11 @@ Koenig, Tolbert Lanston…
   image install it in `/opt/vetuste`, at a pinned version whose checksum is verified, and Printr finds
   it there; elsewhere, set `PRINTR_VETUSTE`.
 
+### Fixed
+- **A queued ticket that the printer took but held back** (cover open, paper out) was shown as printed
+  at once, and stayed so even if it never came out. It now shows as waiting until it is out, and any
+  failure is noted in the history.
+
 ### Upgrading
 - The “Old French” block needs Vetuste Scripteur, which automatic updates do not install.
   `scripts/deploy.sh` and `install.sh` install it (the sudo password is asked once); by hand, put
