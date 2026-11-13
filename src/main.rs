@@ -20,6 +20,7 @@ mod doc;
 mod draw;
 mod guard;
 mod hass;
+mod layout;
 mod mqtt;
 mod net;
 mod output;

@@ -1123,13 +1123,16 @@ impl Ticket {
         let mut done: Vec<Option<(Doc, Report)>> = self.blocks.iter().map(|_| None).collect();
         progress.start(&labels);
 
+        // Chaque bloc a son fil : on lui passe la mise en page de celui-ci (ticket mis en page pour
+        // l'imprimante d'une instance jumelée, exemples dans l'autre langue).
+        let layout = crate::layout::Layout::current();
         std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel();
             for (i, block) in self.blocks.iter().enumerate() {
                 let tx = tx.clone();
                 s.spawn(move || {
                     let start = Instant::now();
-                    let result = std::panic::catch_unwind(AssertUnwindSafe(|| block.build(ctx)))
+                    let result = std::panic::catch_unwind(AssertUnwindSafe(|| layout.apply(|| block.build(ctx))))
                         .unwrap_or_else(|_| Err(anyhow::anyhow!(i18n::t("erreur interne", "internal error"))))
                         .map_err(|e| format!("{e:#}"));
                     let _ = tx.send((i, result, start.elapsed()));
@@ -1207,6 +1210,23 @@ impl Progress for Silent {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_are_built_with_the_layout_of_the_caller() {
+        let t: Ticket = serde_json::from_value(serde_json::json!({
+            "blocks": [{ "type": "text", "text": "mot ".repeat(40) }]
+        }))
+        .unwrap();
+        let widest = |layout: crate::layout::Layout| {
+            let (doc, _) = layout.apply(|| t.build(&Ctx::new(false).for_preview(), &mut Silent));
+            doc.ops.iter().filter_map(|op| if let Op::Line { text, .. } = op { Some(text.len()) } else { None }).max()
+        };
+        let here = crate::layout::Layout::current();
+        assert!(widest(here).unwrap() <= 42);
+        // Pour une imprimante de 576 points : 48 colonnes, même dans le fil du bloc.
+        let wide = widest(crate::layout::Layout { paper_dots: 576, ..here }).unwrap();
+        assert!(wide > 42 && wide <= 48, "{wide}");
+    }
 
     #[test]
     fn parses_ticket_with_defaults() {

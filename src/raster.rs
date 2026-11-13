@@ -29,7 +29,6 @@ thread_local! {
 
 /// Exécute `f` comme si le papier faisait `dots` points (512 ou 576), sur ce fil seulement : pour
 /// mettre en page un ticket destiné à l'imprimante d'une instance jumelée.
-#[allow(dead_code)] // Jumelage (2.1), en cours.
 pub fn with_paper_dots<T>(dots: u32, f: impl FnOnce() -> T) -> T {
     let dots = if dots == 576 { 576 } else { 512 };
     let before = FORCED_DOTS.replace(Some(dots));
