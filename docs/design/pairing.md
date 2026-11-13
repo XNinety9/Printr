@@ -32,7 +32,7 @@ Messages go through a public [ntfy](https://ntfy.sh) server, `https://ntfy.sh` b
 
 ntfy is an open-source HTTP publish/subscribe service. A client publishes with a `POST` to
 `https://ntfy.sh/<topic>`, and subscribers read a long-lived stream (`GET /<topic>/json`). They can
-also fetch what they missed with `?since=<message id>`, so the server holds messages for a recipient
+also fetch what they missed with `?since=<time>`, so the server holds messages for a recipient
 that is offline. No account is needed: the topic name acts as a password.
 
 ### Why ntfy
@@ -278,10 +278,21 @@ end (8:00)”, then “Printed at Sophie's at 8:02 ✓”.
 
 ### Recipient side
 
-The pairing thread keeps one HTTP stream open on the pair server. It sends no keepalive of its own,
-because ntfy already sends one every 45 s. After a disconnection, it reconnects with backoff and
-`since=<last message id>`, so anything published while it was away comes back. Each new envelope is
-decrypted, checked, then handled according to the pair's rules, in this order:
+The pairing thread keeps one HTTP stream open on the pair server, for all its incoming topics. It
+sends no keepalive of its own, because ntfy already sends one every 45 s. The stream is renewed
+every 5 minutes, so that a connection silently dropped by a box is replaced quickly. After a
+renewal or a disconnection, it subscribes again with backoff and `since=<time of the last message
+seen>`. That catches up on anything published while it was away.
+
+- **It resumes from a time, not a message id.** `since=<id>` only works within the topic that holds
+  that message: on a stream of several topics, ntfy sends the other topics again from the start.
+- **The time is inclusive**, so the thread also remembers the ids it has already handled at that
+  second, and skips them.
+- **A message published just before a new subscription can be missed**, because ntfy.sh writes its
+  cache in batches. The sender's retries cover that case.
+
+Each new envelope is decrypted, checked, then handled according to the pair's rules, in this
+order:
 
 1. **Allowed?** If the admin has paused this pair: `refused (not_allowed)`.
 2. **Quota**: tickets per hour from this pair. The default is the same as `PRINTR_MAX_TICKETS_PER_HOUR`.
@@ -317,8 +328,9 @@ tickets.
 | Who | Can | Cannot |
 | --- | --- | --- |
 | The ntfy server, or anyone on the network | See that two IP addresses exchange messages, their size and timing. Delay or drop messages, which the sender then shows as “not delivered” | Read or forge a ticket, link two pairs, or learn names |
-| A stranger who learns a topic | Publish noise, which is dropped after a failed decryption | Print anything |
+| A stranger who learns a topic | Publish noise, which is dropped after a failed decryption | Print anything, or make the instance download from elsewhere: attachments are only fetched from the pair server's own `/file/` path |
 | Someone who intercepts an invitation | Pair first, if they use it before the invitee. That is detected by the check code, and the admin rejects it | Use it twice, or use it after 24 h |
+| Someone who sends a crafted invitation | Make the invitee talk to the ntfy server of their choice, which then sees its traffic for that pair | Make it reach the local network: a server that comes from an invitation is only contacted on public addresses, like the blocks' web requests |
 | A paired peer, compromised or abusive | Send tickets within the recipient's rules (quota, quiet hours, approval) | Run code or blocks, make the recipient fetch a URL, exceed the decoding limits, or see the recipient's data. The recipient can revoke at any time |
 | Someone with the recipient's data directory | Impersonate it to its peers | — (same exposure as the existing accounts and keys; revoke and pair again) |
 
@@ -360,7 +372,7 @@ All three variables can also be set in the app's advanced settings.
 
 1. `Doc` as data: serialization, limits, and the paper width override.
 2. Identity, envelope, pair storage, and the handshake. Tested without a network.
-3. The ntfy client: stream, `since`, attachments, backoff. Then the lab.
+3. The ntfy client: stream, `since`, attachments (`scripts/ntfy-local.sh` runs a local server).
 4. Delivery: outbox, acks, recipient rules, history.
 5. App: pairing settings, *Print on*, statuses, reply, schedules to a peer.
 6. Docs (guide in both languages, CHANGELOG), and the real test on two printers.

@@ -6,6 +6,7 @@
 
 pub mod crypto;
 pub mod handshake;
+pub mod ntfy;
 
 use anyhow::Result;
 use base64::Engine;
