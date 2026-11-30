@@ -35,6 +35,10 @@ Koenig, Tolbert Lanston…
   validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
   withdrawn from crates.io replaced. The unused `rss` dependency is gone.
 
+### Changed
+- Photos use the configured paper width.
+- Paper-length estimates use 180 dpi for the default 512-dot width and 203 dpi for 576 dots.
+
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
 ### Fixed
