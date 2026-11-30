@@ -16,6 +16,10 @@ Koenig, Tolbert Lanston…
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
   when printed, so drawn blocks keep their 512-dot layout. Without the setting, nothing changes.
 
+### Changed
+- Photos use the configured paper width.
+- Paper-length estimates use 180 dpi for the default 512-dot width and 203 dpi for 576 dots.
+
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
 ### Fixed

@@ -46,7 +46,7 @@ printr test                         # ticket de test (styles, accents, QR code)
 printr text "Salut !"               # texte libre, puis coupe
 echo "depuis stdin" | printr text   # lit l'entrée standard
 printr text --no-cut "sans coupe"
-printr image photo.jpg             # image réduite à 512 px, tramée (Floyd–Steinberg)
+printr image photo.jpg             # image réduite à la largeur du papier, tramée (Floyd–Steinberg)
 printr image --dither atkinson photo.jpg  # autres tramages : atkinson (plus contrasté), bayer (trame régulière)
 printr image --no-dither logo.png   # simple seuil noir/blanc, pour logos et dessins au trait
 ```
@@ -95,7 +95,7 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 | `date` | `offset` (jours, par ex. 1 pour demain), `date` (`AAAA-MM-JJ`) | « Mercredi 7 octobre 2026 » ; aujourd'hui par défaut, ou un autre jour, pour préparer des tickets à l'avance |
 | `feed` | `lines` (1) | Espace vertical |
 | `cut` (ou `coupe`) | — | Coupe le papier à cet endroit, après l'espacement habituel (`spacing`) : la suite sort sur un autre ticket. Le `cut` du ticket ajoute toujours la coupe finale |
-| `image` | `path` ou `url`, `dither` (true), `dither_algorithm` (`floyd-steinberg`, `atkinson`, `bayer`) | Réduite à 512 px |
+| `image` | `path` ou `url`, `dither` (true), `dither_algorithm` (`floyd-steinberg`, `atkinson`, `bayer`) | Réduite à la largeur du papier : 512 ou 576 points |
 | `qr` | `data`, `size` (6), `caption` | |
 | `weather` | `location` (ville par défaut), `days` (1, max 7), `outfit` (ou `tenue`, false), `wind` (true), `sun` (true) | [Open-Meteo](https://open-meteo.com), sans clé. `location` : ville ou `"lat,lon"` ; vide, la ville par défaut des réglages. Pictogrammes pour chaque jour ; `outfit` ajoute comment s'habiller aujourd'hui (« manteau et bonnet, prends un parapluie »), sans IA ; `wind` et `sun` affichent la ligne du vent et de l'UV, et le lever et le coucher du soleil. °F et mph avec `PRINTR_UNITS=imperial` (dans les réglages) |
 | `barnum` | `sign` ou `birth_date` (`AAAA-MM-JJ`), `sky` (false), `variant` | Horoscope hors ligne et gratuit, calculé sur le vrai ciel par [Barnum](https://github.com/XNinety9/Barnum) : jauges par domaine, conseil, et en option la position des planètes |
@@ -740,7 +740,9 @@ uv run --with pillow python docs/brand/make-assets.py   # déclinaisons du logo 
 
 Printr parle **ESC/POS** et met les tickets en page pour du **papier de 80 mm** : 512 points de large à
 180 dpi, 42 colonnes en police A et 56 en police B, images envoyées en raster (`GS v 0`), page de code
-PC858 (accents et €) et massicot (`GS V`). Si les accents manquent à l'impression (certains clones n'ont pas la page 19), `PRINTR_CODEPAGE=850` sélectionne PC850 (`ESC t 2`) : le `€` s'imprime alors « EUR ». Sur les imprimantes 80 mm à 203 dpi, dont la tête fait 576 points, `PRINTR_PAPER_WIDTH=576` (réglable aussi dans l'appli) utilise toute la largeur : 48 colonnes en police A, 64 en police B, et les dessins centrés.
+PC858 (accents et €) et massicot (`GS V`). Si les accents manquent à l'impression (certains clones n'ont pas la page 19), `PRINTR_CODEPAGE=850` sélectionne PC850 (`ESC t 2`) : le `€` s'imprime alors « EUR ». Sur les imprimantes 80 mm dont la tête fait 576 points, `PRINTR_PAPER_WIDTH=576` (réglable aussi dans l'appli) permet aux images importées d'atteindre cette largeur et passe le texte à 48 colonnes en police A et 64 en police B. Les grilles de jeux et illustrations générées par Printr restent sur 512 points, centrées sur le papier.
+
+Pour estimer la longueur des tickets et le papier restant, Printr suppose 180 dpi en largeur 512 et 203 dpi en largeur 576.
 
 | Imprimante | Prise en charge |
 |---|---|

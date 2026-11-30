@@ -19,6 +19,11 @@ pub fn paper_dots() -> u32 {
     *DOTS.get_or_init(|| if std::env::var("PRINTR_PAPER_WIDTH").is_ok_and(|v| v.trim() == "576") { 576 } else { 512 })
 }
 
+/// Résolution verticale supposée pour estimer la longueur du ticket.
+pub fn paper_dpi() -> u32 {
+    if paper_dots() == 576 { 203 } else { 180 }
+}
+
 /// Hauteur des bandes envoyées en `GS v 0`, pour ne pas saturer le tampon de l'imprimante.
 const STRIP_HEIGHT: u32 = 256;
 
@@ -52,13 +57,21 @@ pub fn decode(bytes: &[u8]) -> Result<DynamicImage> {
 /// Prépare une image pour l'impression : fond blanc sous la transparence,
 /// réduction à la largeur imprimable, centrage, puis noir et blanc selon `dither`.
 pub fn prepare(img: &DynamicImage, dither: Dither) -> GrayImage {
-    let img =
-        if img.width() > PRINT_WIDTH { img.resize(PRINT_WIDTH, u32::MAX, FilterType::Lanczos3) } else { img.clone() };
+    prepare_at_width(img, dither, paper_dots())
+}
+
+/// Réduit une image trop large sans agrandir les petites images.
+pub fn fit_width(img: &DynamicImage, width: u32) -> DynamicImage {
+    if img.width() > width { img.resize(width, u32::MAX, FilterType::Lanczos3) } else { img.clone() }
+}
+
+fn prepare_at_width(img: &DynamicImage, dither: Dither, width: u32) -> GrayImage {
+    let img = fit_width(img, width);
 
     // Compose sur fond blanc pleine largeur, image centrée.
     let rgba = img.to_rgba8();
-    let offset = (PRINT_WIDTH - rgba.width()) / 2;
-    let mut gray = GrayImage::from_pixel(PRINT_WIDTH, rgba.height(), Luma([255]));
+    let offset = (width - rgba.width()) / 2;
+    let mut gray = GrayImage::from_pixel(width, rgba.height(), Luma([255]));
     for (x, y, p) in rgba.enumerate_pixels() {
         let [r, g, b, a] = p.0.map(u32::from);
         let luma = (299 * r + 587 * g + 114 * b) / 1000;
@@ -128,7 +141,7 @@ pub fn load(path: &Path, dither: Dither) -> Result<GrayImage> {
     Ok(prepare(&decode(&bytes)?, dither))
 }
 
-/// Envoie une image déjà préparée (largeur `PRINT_WIDTH`), découpée en bandes raster.
+/// Envoie une image, centrée si nécessaire et découpée en bandes raster.
 pub fn print_gray<D: Driver>(printer: &mut Printer<D>, gray: &GrayImage) -> Result<()> {
     let paper = paper_dots();
     let centered;
@@ -166,28 +179,81 @@ mod tests {
     #[test]
     fn large_image_is_scaled_to_print_width() {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1024, 600, Rgba([90, 90, 90, 255])));
-        let out = prepare(&img, Dither::FloydSteinberg);
+        let out = prepare_at_width(&img, Dither::FloydSteinberg, PRINT_WIDTH);
         assert_eq!(out.dimensions(), (PRINT_WIDTH, 300));
         assert!(is_bilevel(&out));
     }
 
     #[test]
+    fn photo_uses_the_configured_width_through_storage_and_printing() {
+        let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1024, 512, Rgba([0, 0, 0, 255])));
+        for width in [512, 576] {
+            let stored = fit_width(&img, width);
+            assert_eq!((stored.width(), stored.height()), (width, width / 2));
+            let out = prepare_at_width(&stored, Dither::None, width);
+            assert_eq!(out.dimensions(), (width, width / 2));
+            assert_eq!(out.get_pixel(0, 0).0[0], 0);
+            assert_eq!(out.get_pixel(width - 1, 0).0[0], 0);
+        }
+    }
+
+    #[test]
+    fn photo_prints_at_configured_width() {
+        const TEST_WIDTH: &str = "PRINTR_TEST_PHOTO_WIDTH";
+        if let Ok(width) = std::env::var(TEST_WIDTH) {
+            let width: u32 = width.parse().unwrap();
+            assert_eq!(paper_dots(), width);
+            assert_eq!(paper_dpi(), if width == 576 { 203 } else { 180 });
+
+            let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(1024, 100, Rgba([0, 0, 0, 255])));
+            let mut doc = crate::doc::Doc::new();
+            doc.image(prepare(&img, Dither::None));
+            let bytes = crate::output::render(&doc, false).unwrap();
+            let start = bytes.windows(3).position(|w| w == [0x1d, b'v', b'0']).expect("image raster");
+            let row_bytes = usize::from(u16::from_le_bytes([bytes[start + 4], bytes[start + 5]]));
+            assert_eq!(row_bytes, width as usize / 8);
+            assert!(bytes[start + 8..start + 8 + row_bytes].iter().all(|b| *b == 0xff));
+            return;
+        }
+
+        // Chaque processus initialise sa propre largeur, sans modifier l'environnement des autres tests.
+        for width in [512, 576] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "raster::tests::photo_prints_at_configured_width"])
+                .env(TEST_WIDTH, width.to_string())
+                .env("PRINTR_PAPER_WIDTH", width.to_string())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains("running 1 test"), "{stdout}");
+        }
+    }
+
+    #[test]
     fn small_image_is_centered_on_white() {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(100, 10, Rgba([0, 0, 0, 255])));
-        let out = prepare(&img, Dither::None);
-        assert_eq!(out.dimensions(), (PRINT_WIDTH, 10));
-        let offset = (PRINT_WIDTH - 100) / 2;
-        assert_eq!(out.get_pixel(offset - 1, 5).0[0], 255);
-        assert_eq!(out.get_pixel(offset, 5).0[0], 0);
-        assert_eq!(out.get_pixel(offset + 99, 5).0[0], 0);
-        assert_eq!(out.get_pixel(offset + 100, 5).0[0], 255);
+        for width in [512, 576] {
+            let stored = fit_width(&img, width);
+            assert_eq!((stored.width(), stored.height()), (100, 10));
+            let out = prepare_at_width(&stored, Dither::None, width);
+            assert_eq!(out.dimensions(), (width, 10));
+            let offset = (width - 100) / 2;
+            assert_eq!(out.get_pixel(offset - 1, 5).0[0], 255);
+            assert_eq!(out.get_pixel(offset, 5).0[0], 0);
+            assert_eq!(out.get_pixel(offset + 99, 5).0[0], 0);
+            assert_eq!(out.get_pixel(offset + 100, 5).0[0], 255);
+        }
     }
 
     #[test]
     fn transparency_becomes_white() {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(512, 8, Rgba([0, 0, 0, 0])));
-        let out = prepare(&img, Dither::FloydSteinberg);
-        assert!(out.pixels().all(|p| p.0[0] == 255));
+        for width in [512, 576] {
+            let out = prepare_at_width(&img, Dither::FloydSteinberg, width);
+            assert!(out.pixels().all(|p| p.0[0] == 255));
+        }
     }
 
     fn black_ratio(img: &GrayImage) -> f64 {
@@ -198,7 +264,7 @@ mod tests {
     fn every_algorithm_keeps_mid_gray_density() {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(512, 64, Rgba([128, 128, 128, 255])));
         for dither in [Dither::FloydSteinberg, Dither::Atkinson, Dither::Bayer] {
-            let out = prepare(&img, dither);
+            let out = prepare_at_width(&img, dither, PRINT_WIDTH);
             assert!(is_bilevel(&out), "{dither:?}");
             let ratio = black_ratio(&out);
             assert!((0.4..0.6).contains(&ratio), "{dither:?} : ratio de noir = {ratio}");
@@ -210,7 +276,11 @@ mod tests {
         let light = DynamicImage::ImageRgba8(RgbaImage::from_pixel(512, 64, Rgba([200, 200, 200, 255])));
         let dark = DynamicImage::ImageRgba8(RgbaImage::from_pixel(512, 64, Rgba([60, 60, 60, 255])));
         for dither in [Dither::FloydSteinberg, Dither::Atkinson, Dither::Bayer] {
-            assert!(black_ratio(&prepare(&light, dither)) < black_ratio(&prepare(&dark, dither)), "{dither:?}");
+            assert!(
+                black_ratio(&prepare_at_width(&light, dither, PRINT_WIDTH))
+                    < black_ratio(&prepare_at_width(&dark, dither, PRINT_WIDTH)),
+                "{dither:?}"
+            );
         }
     }
 
@@ -218,7 +288,10 @@ mod tests {
     fn atkinson_is_more_contrasted_than_floyd_steinberg() {
         // Atkinson perd un quart de l'erreur : un gris très clair finit presque blanc.
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(512, 64, Rgba([235, 235, 235, 255])));
-        assert!(black_ratio(&prepare(&img, Dither::Atkinson)) < black_ratio(&prepare(&img, Dither::FloydSteinberg)));
+        assert!(
+            black_ratio(&prepare_at_width(&img, Dither::Atkinson, PRINT_WIDTH))
+                < black_ratio(&prepare_at_width(&img, Dither::FloydSteinberg, PRINT_WIDTH))
+        );
     }
 
     #[test]

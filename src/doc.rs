@@ -246,7 +246,7 @@ impl Doc {
         Ok(())
     }
 
-    /// Hauteur estimée en points (180 points par pouce), pour annoncer la longueur de papier.
+    /// Hauteur estimée en points, pour annoncer la longueur de papier.
     pub fn height_dots(&self) -> u32 {
         self.ops
             .iter()
@@ -352,7 +352,12 @@ impl Doc {
                 Op::Cut => Some(serde_json::json!({ "t": "cut" })),
             })
             .collect();
-        serde_json::json!({ "ops": ops, "height_dots": self.height_dots(), "paper_dots": raster::paper_dots() })
+        serde_json::json!({
+            "ops": ops,
+            "height_dots": self.height_dots(),
+            "paper_dots": raster::paper_dots(),
+            "paper_dpi": raster::paper_dpi(),
+        })
     }
 
     /// Aperçu sans couleurs (réponses HTTP, tests).
