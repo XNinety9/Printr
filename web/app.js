@@ -118,9 +118,8 @@ async function loadPhoto(file) {
 
 // Découpe la zone cadrée d'une photo et la réduit avant l'envoi : rapide même en 4G. Une petite
 // zone (fort zoom) est agrandie à la largeur du papier : le cadre remplit toujours le ticket.
-const PAPER_DOTS = 512;
-function cropPhoto(source, crop, max = 1024) {
-  const scale = Math.max(PAPER_DOTS, Math.min(max, crop.w)) / crop.w;
+function cropPhoto(source, crop, paperDots, max = 1024) {
+  const scale = Math.max(paperDots, Math.min(max, crop.w)) / crop.w;
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(crop.w * scale);
   canvas.height = Math.round(crop.h * scale);
@@ -996,7 +995,7 @@ const MAX_ZOOM = 5;
 
 function PhotoField({ value, onChange }) {
   const input = useRef();
-  const [photo, setPhoto] = useState(null); // { source, url, w, h }
+  const [photo, setPhoto] = useState(null); // { source, url, w, h, paperDots }
   const [format, setFormat] = useState('portrait');
   const [view, setView] = useState({ zoom: 1, cx: 0.5, cy: 0.5 }); // zoom 1 : la photo couvre le cadre
   const [busy, setBusy] = useState(false);
@@ -1005,11 +1004,11 @@ function PhotoField({ value, onChange }) {
   const pick = async (file) => {
     if (!file) return;
     try {
-      const source = await loadPhoto(file);
+      const [source, status] = await Promise.all([loadPhoto(file), api('GET', '/api/status')]);
       const w = source.width, h = source.height;
       setFormat(w > h * 1.15 ? 'paysage' : h > w * 1.15 ? 'portrait' : 'carre');
       setView({ zoom: 1, cx: 0.5, cy: 0.5 });
-      setPhoto({ source, url: URL.createObjectURL(file), w, h });
+      setPhoto({ source, url: URL.createObjectURL(file), w, h, paperDots: status.paper_dots || 512 });
       setEditing(true);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -1024,7 +1023,7 @@ function PhotoField({ value, onChange }) {
     const timer = setTimeout(async () => {
       setBusy(true);
       try {
-        const id = await uploadBlob(await cropPhoto(photo.source, cropArea(photo, ratio, view)));
+        const id = await uploadBlob(await cropPhoto(photo.source, cropArea(photo, ratio, view), photo.paperDots));
         if (n === sent.current) onChange(id);
       } catch (e) { toast(e.message, 'error'); } finally { if (n === sent.current) setBusy(false); }
     }, 600);
@@ -1280,7 +1279,7 @@ function Paper({ preview, loading }) {
 
 function PaperMeta({ preview }) {
   if (!preview) return null;
-  const cm = Math.round((preview.height_dots / 180) * 2.54);
+  const cm = Math.round((preview.height_dots / preview.paper_dpi) * 2.54);
   const failed = preview.reports.filter((r) => r.error).length;
   const count = preview.reports.length;
   return html`<div class="paper-meta">
