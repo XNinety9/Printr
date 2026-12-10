@@ -14,6 +14,7 @@ mod coloring;
 mod coupon;
 mod crossword;
 mod crypto;
+pub(crate) mod emoji_text;
 mod fortune;
 mod glitch;
 mod hashi;
@@ -148,6 +149,13 @@ pub enum Block {
         small: bool,
         #[serde(default = "one")]
         size: u8,
+        #[serde(default)]
+        align: Align,
+    },
+    EmojiText {
+        text: String,
+        #[serde(default = "emoji_text::default_size")]
+        size: u32,
         #[serde(default)]
         align: Align,
     },
@@ -757,6 +765,7 @@ impl Block {
             Block::RecipeFromIngredients { .. } => i18n::t("qu'est-ce qu'on mange ?", "what's for dinner?"),
             Block::Title { .. } => i18n::t("titre", "title"),
             Block::Text { .. } => i18n::t("texte", "text"),
+            Block::EmojiText { .. } => i18n::t("texte avec emoji", "text with emoji"),
             Block::Glitch { .. } => "glitch",
             Block::Separator { .. } => i18n::t("séparateur", "separator"),
             Block::Date { .. } => "date",
@@ -891,6 +900,11 @@ impl Block {
                     ..Style::default()
                 };
                 doc.text(text, style.size(*size));
+            }
+            Block::EmojiText { text, size, align } => {
+                if let Some(image) = emoji_text::render(text, *size, *align)? {
+                    doc.image(image);
+                }
             }
             Block::Glitch { seed } => doc = glitch::build(*seed),
             Block::Separator { style } => {

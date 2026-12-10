@@ -144,6 +144,21 @@ enum Command {
         #[arg(long)]
         no_cut: bool,
     },
+    /// Imprime du texte avec emoji, pour comparer tailles et graisses
+    EmojiText {
+        /// Texte à imprimer (entrée standard si absent)
+        #[arg(value_name = "TEXTE")]
+        text: Vec<String>,
+        /// Taille en points d'imprimante, de 8 à 96 (défaut : 28)
+        #[arg(long, default_value_t = 28, value_parser = clap::value_parser!(u32).range(8..=96))]
+        size: u32,
+        /// Graisse de la police Noto, de 300 à 700 (défaut : 400)
+        #[arg(long, default_value_t = 400, value_parser = clap::value_parser!(u16).range(300..=700))]
+        weight: u16,
+        /// Ne coupe pas le papier à la fin
+        #[arg(long)]
+        no_cut: bool,
+    },
     /// Imprime une image (réduite à 512 px de large, tramée)
     Image {
         /// Fichier image (PNG, JPEG, GIF…)
@@ -270,6 +285,7 @@ fn in_english(command: clap::Command) -> clap::Command {
             "user" => "Manages the web app accounts",
             "test" => "Prints a test ticket (styles, accents, QR code)",
             "text" => "Prints text (reads standard input if no text is given)",
+            "emoji-text" => "Prints text with emoji, to compare font sizes and weights",
             "image" => "Prints an image (scaled to 512 px wide, dithered)",
             "add" => "Creates an account (asks for the password)",
             "passwd" => "Changes an account's password",
@@ -295,6 +311,8 @@ fn in_english(command: clap::Command) -> clap::Command {
             "listen" => ("Listening address (default 0.0.0.0:8080, or $PRINTR_LISTEN)", Some("ADDRESS")),
             "token" => ("Token for scripts: \"Authorization: Bearer <token>\" (or $PRINTR_TOKEN)", Some("TOKEN")),
             "text" => ("Text to print", Some("TEXT")),
+            "size" => ("Size in printer dots, from 8 to 96 (default: 28)", Some("SIZE")),
+            "weight" => ("Noto font weight, from 300 to 700 (default: 400)", Some("WEIGHT")),
             "no_cut" => ("Doesn't cut the paper at the end", None),
             "path" => ("Image file (PNG, JPEG, GIF…)", None),
             "dither" => (
@@ -437,6 +455,14 @@ fn run(cli: Cli) -> Result<()> {
             doc.text(&text, Style::default());
             (doc, !no_cut)
         }
+        Command::EmojiText { text, size, weight, no_cut } => {
+            let text = if text.is_empty() { read_stdin()? } else { text.join(" ") };
+            let mut doc = Doc::new();
+            if let Some(image) = blocks::emoji_text::render_test(&text, *size, *weight)? {
+                doc.image(image);
+            }
+            (doc, !no_cut)
+        }
         Command::Image { path, dither, no_dither, no_cut } => {
             let mut doc = Doc::new();
             doc.image(raster::load(path, if *no_dither { raster::Dither::None } else { *dither })?);
@@ -509,5 +535,18 @@ mod tests {
         assert_eq!(vars[1], ("ANTHROPIC_API_KEY".into(), String::new()));
         assert_eq!(vars[2].1, "0.0.0.0:8080");
         assert_eq!(vars[3].1, "a b");
+    }
+
+    #[test]
+    fn emoji_cli_accepts_text_size_and_weight() {
+        let cli = Cli::try_parse_from(["printr", "emoji-text", "--size", "31", "--weight", "650", "Salut 😊"])
+            .expect("commande valide");
+        let Command::EmojiText { text, size, weight, .. } = cli.command else { panic!("mauvaise commande") };
+        assert_eq!((text, size, weight), (vec!["Salut 😊".into()], 31, 650));
+        let cli = Cli::try_parse_from(["printr", "emoji-text", "Salut"]).expect("commande par défaut valide");
+        let Command::EmojiText { size, weight, .. } = cli.command else { panic!("mauvaise commande") };
+        assert_eq!((size, weight), (28, 400));
+        assert!(Cli::try_parse_from(["printr", "emoji-text", "--size", "97", "Salut"]).is_err());
+        assert!(Cli::try_parse_from(["printr", "emoji-text", "--weight", "701", "Salut"]).is_err());
     }
 }
