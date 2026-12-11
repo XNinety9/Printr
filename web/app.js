@@ -256,6 +256,16 @@ const BLOCKS = [
     summary: (b) => b.text || T('Vide', 'Empty'),
   },
   {
+    type: 'emoji_text', label: T('Texte avec emoji', 'Text with emoji'), emoji: '😊', group: G.layout,
+    desc: T('Un message avec des emoji en noir et blanc', 'A message with black and white emoji'),
+    defaults: { text: '', size: 28, align: 'left' },
+    fields: [
+      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux… 😊', 'Write whatever you like… 😊') },
+      { key: 'align', label: T('Alignement', 'Alignment'), kind: 'segmented', options: [['left', T('Gauche', 'Left')], ['center', T('Centré', 'Centered')], ['right', T('Droite', 'Right')]] },
+    ],
+    summary: (b) => b.text || T('Vide', 'Empty'),
+  },
+  {
     type: 'date', label: T('Date', 'Date'), emoji: '📅', group: G.layout, desc: T('La date du jour, ou une autre, en toutes lettres', "Today's date, or another one, written out"),
     defaults: {},
     fields: [
@@ -1544,7 +1554,7 @@ const KEYWORDS = {
   birthdays: 'anniversaires birthdays age fete party famille family compte a rebours countdown',
   chess: 'echecs chess probleme puzzle lichess mat checkmate echiquier board strategie',
   chores: 'taches menageres chores menage housework corvees rotation famille family planning',
-  title: 'titre title gros big', text: 'texte text paragraphe paragraph message', date: 'date jour day calendrier',
+  title: 'titre title gros big', text: 'texte text paragraphe paragraph message', emoji_text: 'texte text emoji emoticone message', date: 'date jour day calendrier',
   separator: 'separateur separator ligne line trait', feed: 'espace space blanc vide blank', cut: 'coupe cut couper ciseaux scissors morceau piece',
   image: 'image photo picture', qr: 'qr code lien link url', picto: 'pictogramme pictogram coeur heart etoile star dessin drawing',
   weather: 'meteo weather pluie rain temps soleil sun temperature', barnum: 'horoscope astrologie astrology signe sign zodiaque ciel sky',
@@ -1572,7 +1582,7 @@ const KIDS = ['fortune', 'story', 'picto', 'riddle', 'workout', 'word_search', '
 const TOGETHER = ['riddle', 'workout', 'petit_bac', 'anagram'];
 // Ni réseau ni Claude : tout est calculé sur place, gratuitement.
 const OFFLINE = [
-  'title', 'text', 'date', 'separator', 'feed', 'image', 'qr', 'picto', 'barnum', 'saint', 'quote', 'moon', 'holidays', 'countdown',
+  'title', 'text', 'emoji_text', 'date', 'separator', 'feed', 'image', 'qr', 'picto', 'barnum', 'saint', 'quote', 'moon', 'holidays', 'countdown',
   'riddle', 'workout', 'sudoku', 'word_search', 'train_tracks', 'maze', 'nonogram', 'petit_bac', 'mental_math', 'anagram', 'cipher',
   'coloring', 'coupon', 'todo', 'shopping', 'bins', 'wifi', 'monthly_report', 'chores', 'birthdays', 'kakuro', 'takuzu', 'hashi', 'fortune',
 ];

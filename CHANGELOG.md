@@ -11,6 +11,9 @@ Koenig, Tolbert Lanston…
 ## [Unreleased]
 
 ### Added
+- **Text with emoji** block: Unicode text and monochrome Noto Emoji rendered as an image, with an
+  offline preview matching the print. Common emoji have an editable pre-rendered atlas. The
+  `emoji-text` command compares font sizes and weights on paper.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered

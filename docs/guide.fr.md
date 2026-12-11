@@ -91,6 +91,7 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 | --- | --- | --- |
 | `title` | `text`, `size` (2) | Gras, centré, agrandi |
 | `text` | `text`, `bold`, `underline`, `reverse`, `small`, `size` (1), `align` (`left`/`center`/`right`) | Coupé aux mots |
+| `emoji_text` | `text`, `size` (28 ; 20, 24, 28, 32 ou 40 points d'imprimante), `align` (`left`/`center`/`right`) | Texte avec emoji rendu comme une image. |
 | `separator` | `style` (`-`) | Un caractère répété : `-`, `=`, `═`, `─`, `·`… |
 | `date` | `offset` (jours, par ex. 1 pour demain), `date` (`AAAA-MM-JJ`) | « Mercredi 7 octobre 2026 » ; aujourd'hui par défaut, ou un autre jour, pour préparer des tickets à l'avance |
 | `feed` | `lines` (1) | Espace vertical |

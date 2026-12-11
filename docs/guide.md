@@ -91,6 +91,7 @@ an error, so typos get caught.
 | --- | --- | --- |
 | `title` | `text`, `size` (2) | Bold, centered, enlarged |
 | `text` | `text`, `bold`, `underline`, `reverse`, `small`, `size` (1), `align` (`left`/`center`/`right`) | Word-wrapped |
+| `emoji_text` | `text`, `size` (28; 20, 24, 28, 32 or 40 printer dots), `align` (`left`/`center`/`right`) | Text with emoji rendered as an image. |
 | `separator` | `style` (`-`) | One character repeated: `-`, `=`, `═`, `─`, `·`… |
 | `date` | `offset` (days, e.g. 1 for tomorrow), `date` (`YYYY-MM-DD`) | e.g. "Wednesday, October 7, 2026"; today by default, or another day, to prepare tickets ahead |
 | `feed` | `lines` (1) | Vertical space |
