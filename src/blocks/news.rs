@@ -222,7 +222,11 @@ fn fetch(agent: &ureq::Agent, url: &str, index: usize) -> Result<Vec<Article>> {
                 link: entry.links.first().map(|l| l.href.clone()).unwrap_or_default(),
                 source: source.clone(),
                 categories: entry.categories.into_iter().map(|c| c.label.unwrap_or(c.term)).collect(),
-                published: entry.published.or(entry.updated),
+                // feed-rs donne des dates jiff : on les ramène en chrono, comme le reste de Printr.
+                published: entry
+                    .published
+                    .or(entry.updated)
+                    .and_then(|d| DateTime::from_timestamp_millis(d.timestamp().as_millisecond())),
                 feed: index,
                 position,
                 feed_len,

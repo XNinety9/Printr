@@ -23,6 +23,11 @@ Koenig, Tolbert Lanston…
 - **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
   scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
 
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
+
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
 ### Fixed
