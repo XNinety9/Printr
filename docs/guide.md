@@ -91,6 +91,7 @@ an error, so typos get caught.
 | --- | --- | --- |
 | `title` | `text`, `size` (2) | Bold, centered, enlarged |
 | `text` | `text`, `bold`, `underline`, `reverse`, `small`, `size` (1), `align` (`left`/`center`/`right`) | Word-wrapped |
+| `vetuste` | `text`, `level` (2: 0 vocabulary only, 1 light accent, 2 *Les Visiteurs*, 3 grimoire), `seed` | The text in mock Old French, engraved in blackletter across the full width by [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur). Without `seed`, the wording changes every day |
 | `separator` | `style` (`-`) | One character repeated: `-`, `=`, `═`, `─`, `·`… |
 | `date` | `offset` (days, e.g. 1 for tomorrow), `date` (`YYYY-MM-DD`) | e.g. "Wednesday, October 7, 2026"; today by default, or another day, to prepare tickets ahead |
 | `feed` | `lines` (1) | Vertical space |
@@ -191,6 +192,13 @@ get a QR code, two per line. `PRINTR_DEBUG=1` shows the full ranking.
 The `barnum` block calls [Barnum](https://github.com/XNinety9/Barnum) on the command line:
 `barnum` if it is installed, otherwise the command given in `PRINTR_BARNUM`, for example
 `PRINTR_BARNUM="python3 /opt/barnum/main.py"` (Barnum only needs Python 3.10).
+
+Likewise, the `vetuste` block calls [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur),
+shipped as a single file, `vetuste-scripteur.pyz` (Python 3.11, no dependencies): `vetuste-scripteur`
+if it is installed, otherwise `/opt/vetuste/vetuste-scripteur.pyz` if it is there (`install.sh`,
+`scripts/deploy.sh` and the image put it there), otherwise the command given in `PRINTR_VETUSTE`, for
+example `PRINTR_VETUSTE="python3 ~/vetuste_scripteur/dist/vetuste-scripteur.pyz"`. It takes French text: in English, the
+app stays in English, but the ticket itself is in Old French.
 
 Every now and then (one print in twenty), the machine slips a strange message into the ticket,
 with no header, like printed noise: this is the **glitch**. `PRINTR_GLITCH` sets how often it
@@ -337,7 +345,7 @@ Everything is saved at the end, in one go, and every step can be skipped. Then a
 ### Settings
 
 The administrator changes the installation from **My account → Settings**: language, city, weather units (°C and km/h, or °F and mph), printer
-(with detection and test ticket), code page, Claude key, model and timeout, MQTT, API token, tickets per hour,
+(with detection and test ticket), code page, paper width, QR code scanner, Claude key, model and timeout, MQTT, API token, tickets per hour,
 how long tickets wait for a missing printer, and the check for new versions.
 
 <p align="center"><img src="shots/en/mobile-settings.png" alt="Settings" width="250"></p>
@@ -596,6 +604,111 @@ actions:
 Other ideas: a parcel delivered, a reminder to take a medicine, or a personal note for whoever walks
 past the hallway tablet first in the morning (face recognition, then `print_ticket` with their name).
 
+## QR code scanner
+
+A USB QR code scanner prints a ticket for each code it reads, with no network or token (idea and
+testing: tobiashaigis, #43). A code holds:
+
+- **the name of a shared ticket** (or its id), like `Morning`: a code stuck on the fridge or next to the
+  door always prints the latest version of that ticket;
+- **or a JSON ticket on one line**, as `printr print` takes:
+  `{"cut":true,"blocks":[{"type":"title","text":"Hello"},{"type":"date"}]}`.
+
+Any QR code generator works, for example `qrencode -o morning.png 'Morning'`.
+
+**Scanner setup** (with the configuration codes in its manual):
+
+1. **USB serial port mode** (USB-COM, CDC-ACM), not keyboard emulation: Linux then shows it as
+   `/dev/ttyACM0` without any driver, and keyboard mode would type into whatever has the focus, with
+   `{` and `"` depending on the keyboard layout.
+2. **A CR, LF or CR LF terminator**, and no prefix, suffix, code ID or case conversion.
+3. **ASCII only** in the codes: scanners turn accented letters into old code pages. In a JSON ticket,
+   write them as `\u00e9` (`"caf\u00e9"`), which Printr prints correctly.
+
+Then set `PRINTR_SCANNER` (or **Settings → QR code scanner**). The `/dev/serial/by-id/…` path is better
+than `/dev/ttyACM0`, because it doesn't change when another serial device is plugged in:
+
+```sh
+ls /dev/serial/by-id/                     # the scanner's stable name
+PRINTR_SCANNER=/dev/serial/by-id/usb-…-if00
+```
+
+Printr needs the `dialout` group to read serial ports: `install.sh` and the image do it; on an
+installation upgraded from an earlier version, run once
+`sudo usermod -aG dialout printr && sudo systemctl restart printr`. In Docker, uncomment the scanner
+lines in `deploy/compose.yaml`.
+
+The same rules as the HTTP API apply: at most 60 blocks, the hourly quota (prints show up as “Scanner”
+in the history), and the queue when the printer is away. A refused code (unknown name, invalid JSON) is
+noted in the history with the reason, and in the log. The same code read again within 3 seconds is
+ignored, since scanners often read twice. Unplugged, the scanner is found again when it comes back.
+
+To check the scanner by itself, before Printr:
+
+```sh
+stty -F /dev/ttyACM0 -echo icrnl
+cat /dev/ttyACM0        # scan a code: its content shows up on one line
+```
+
+Anyone who can hold a code in front of the scanner can print, within the hourly quota: put it where
+the printer is, not outside.
+
+## Pairing: printing at a relative's
+
+Two Printrs can be paired: grandma, an aunt or a partner far away has her own, and each of you can
+print on the other's printer as easily as on your own. Nobody opens a port or rents a server: both
+only need to reach the Internet, as for the weather.
+
+**Pairing** takes two administrators and one invitation:
+
+1. Both give their Printr a name in **My account → Pairing** (“Home”, “Grandma's”): it is what the
+   other one sees.
+2. One of you taps **Create an invitation**, and sends the code (`PRINTR1:…`) however you like: a text
+   message, an email, or **Print the invitation**, with its QR code, posted in an envelope. It works
+   once, within 24 hours.
+3. The other one pastes it under **Join a Printr**. Both screens then show the same 6-digit **check
+   code**: compare them on the phone if you want to be sure. A different code means someone else used
+   the invitation first: reject the request.
+4. The one who invited taps **Accept**. Done.
+
+**Sending.** In the composer and the little note, **Print on** chooses the printer: here, or a paired
+one. The preview switches to its paper width and language: what you see is what prints over there.
+The history follows the ticket: on its way, waiting for quiet hours, awaiting approval, printed. A
+ticket received from someone can be answered with a little note (♡ in the history). A saved ticket can
+also be **scheduled to a paired Printr**: it is built at that time, so the weather is fresh, and the
+time is the other one's if you are in different time zones.
+
+**Receiving: you decide.** For each paired Printr, in **My account → Pairing**:
+
+- **Accept their tickets**: off, they are refused, and the sender is told.
+- **Approve each ticket**: tickets wait in **Received tickets waiting** until an administrator prints
+  or rejects them.
+- **Quiet hours** (for example 21:00 to 8:00): tickets that arrive during them come out when they end.
+- **Tickets per hour**: by default, the same limit as for the accounts here
+  (`PRINTR_MAX_TICKETS_PER_HOUR`).
+- **Who here can send them tickets**: the whole family, or some accounts only.
+
+Rights go one way: letting Grandma's print here does not let you print there. Either side can unpair
+at any time, and the other one is told.
+
+**How it travels.** Tickets go through a public [ntfy](https://ntfy.sh) server, `https://ntfy.sh` by
+default, encrypted end to end with a key that only the two Printrs share: ntfy sees that two addresses
+exchange messages, never what they say. The sender renders the ticket and sends the result, so the
+recipient runs no block and fetches nothing. If the other Printr is off, the sender keeps the ticket
+and sends it again (after 15 minutes, 1 hour, 3 hours, then every 6 hours) until it arrives, for up to
+3 days. ntfy.sh is free within limits (250 messages a day per Internet address), far above what a
+family sends.
+
+| Variable | Role |
+| --- | --- |
+| `PRINTR_PAIRING` | `off` turns pairing off: nothing is sent or received |
+| `PRINTR_PAIRING_SERVER` | ntfy server for new pairs (`https://ntfy.sh` by default): another public one, or your own |
+| `PRINTR_PAIRING_TOKEN` | Access token, for a protected ntfy server |
+
+A pair keeps the server it was created on: changing `PRINTR_PAIRING_SERVER` only affects new pairs.
+The pairs and their keys are in `printr.json`, so a backup includes them: restoring it on a new machine
+keeps the pairs, but don't run the same backup on two machines at once.
+
 ## Security
 
 The app can be opened to the Internet behind an HTTPS reverse proxy (Caddy, nginx…). It protects
@@ -792,9 +905,9 @@ Each [release](https://github.com/XNinety9/Printr/releases) comes with an image 
 
 The image serves the app on port 80, under the host name `printr`, with a French locale and
 keyboard, the Paris time zone and the FR Wi-Fi country (Imager changes them), Barnum for the
-offline horoscope, and neither account nor SSH unless Imager adds them. Everything else is set in
-the app: the [first launch](#first-launch), then the [settings](#settings). To build the image
-yourself: [image/README.md](../image/README.md).
+offline horoscope, Vetuste Scripteur for Old French, and neither account nor SSH unless Imager adds
+them. Everything else is set in the app: the [first launch](#first-launch), then the
+[settings](#settings). To build the image yourself: [image/README.md](../image/README.md).
 
 ### First network connection
 
@@ -863,6 +976,8 @@ and for the Claude key (optional, see also
 - installs the udev rule for the USB printer (stable link `/dev/tm88`) and loads `usblp`;
 - clones [Barnum](https://github.com/XNinety9/Barnum) into `/opt/barnum` (if `python3` and `git`
   are available);
+- downloads [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur) into `/opt/vetuste`,
+  at a pinned version whose checksum it verifies (if `python3` and `curl` are available);
 - creates `/etc/printr.env` and the service, then checks that it responds.
 
 **Running it again loses nothing.** Before any change, it checks that the data is readable
@@ -879,6 +994,9 @@ nano /etc/printr.env                    # configuration (Claude key, printer, po
 systemctl restart printr                # restart
 journalctl -u printr -f                 # follow the prints
 ```
+
+One exception: when Vetuste Scripteur is missing or changes version, `scripts/deploy.sh` installs it
+in `/opt/vetuste`, and asks for the sudo password to do so, that time only.
 
 Most of the configuration can also be changed in the app ([settings](#settings)); what
 `/etc/printr.env` sets wins.
@@ -940,7 +1058,7 @@ sudo deploy/install.sh --binary path/to/printr
 
 If the machine already runs its services in containers (Home Assistant, WireGuard…), Printr can join
 them. [`deploy/Dockerfile`](../deploy/Dockerfile) and [`deploy/compose.yaml`](../deploy/compose.yaml)
-wrap the `printr` binary placed next to them, with Barnum, under an unprivileged user and the same
+wrap the `printr` binary placed next to them, with Barnum and Vetuste Scripteur, under an unprivileged user and the same
 safeguards as the systemd service. In a release archive, the binary is already there; from the
 repository, copy the one built for the machine into `deploy/`.
 

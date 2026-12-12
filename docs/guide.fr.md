@@ -91,6 +91,7 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 | --- | --- | --- |
 | `title` | `text`, `size` (2) | Gras, centré, agrandi |
 | `text` | `text`, `bold`, `underline`, `reverse`, `small`, `size` (1), `align` (`left`/`center`/`right`) | Coupé aux mots |
+| `vetuste` | `text`, `level` (2 : 0 vocabulaire seul, 1 léger accent, 2 *Les Visiteurs*, 3 grimoire), `seed` | Le texte en vieux français, gravé en gothique sur toute la largeur par [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur). Sans `seed`, la tournure change chaque jour |
 | `separator` | `style` (`-`) | Un caractère répété : `-`, `=`, `═`, `─`, `·`… |
 | `date` | `offset` (jours, par ex. 1 pour demain), `date` (`AAAA-MM-JJ`) | « Mercredi 7 octobre 2026 » ; aujourd'hui par défaut, ou un autre jour, pour préparer des tickets à l'avance |
 | `feed` | `lines` (1) | Espace vertical |
@@ -190,6 +191,13 @@ reçoivent un QR code, deux par ligne. `PRINTR_DEBUG=1` affiche le classement co
 Le bloc `barnum` appelle [Barnum](https://github.com/XNinety9/Barnum) en ligne de commande :
 `barnum` s'il est installé, sinon la commande donnée dans `PRINTR_BARNUM`, par exemple
 `PRINTR_BARNUM="python3 /opt/barnum/main.py"` (Barnum ne dépend que de Python 3.10).
+
+De même, le bloc `vetuste` appelle [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur),
+livré en un seul fichier, `vetuste-scripteur.pyz` (Python 3.11, sans dépendance) : `vetuste-scripteur`
+s'il est installé, sinon `/opt/vetuste/vetuste-scripteur.pyz` s'il est là (`install.sh`,
+`scripts/deploy.sh` et l'image l'y mettent), sinon la commande donnée dans `PRINTR_VETUSTE`, par
+exemple `PRINTR_VETUSTE="python3 ~/vetuste_scripteur/dist/vetuste-scripteur.pyz"`. Il part d'un texte en français : en
+anglais, l'appli reste en anglais, mais le ticket, lui, est en vieux français.
 
 De temps en temps (une impression sur 20), la machine glisse dans le ticket un message étrange,
 sans en-tête, comme du bruit imprimé : c'est le **glitch**. `PRINTR_GLITCH` règle la fréquence
@@ -336,7 +344,7 @@ famille depuis **Mon compte**.
 ### Réglages
 
 L'administrateur modifie l'installation depuis **Mon compte → Réglages** : langue, ville, unités de la météo (°C et km/h, ou °F et mph),
-imprimante (avec détection et ticket de test), page de code, clé, modèle et délai de Claude, MQTT, jeton
+imprimante (avec détection et ticket de test), page de code, largeur du papier, scanner de QR codes, clé, modèle et délai de Claude, MQTT, jeton
 d'API, tickets par heure, attente des tickets quand l'imprimante est absente, et vérification des
 nouvelles versions.
 
@@ -604,6 +612,114 @@ Autres idées : un colis livré, un rappel de médicament, ou un mot personnalis
 qui passe le matin devant la tablette du couloir (reconnaissance faciale, puis `print_ticket` avec son
 prénom).
 
+## Scanner de QR codes
+
+Un scanner de QR codes USB imprime un ticket pour chaque code lu, sans réseau ni jeton (idée et essais :
+tobiashaigis, n° 43). Un code contient :
+
+- **le nom d'un ticket partagé** (ou son identifiant), comme `Matin` : un code collé sur le frigo ou à
+  côté de la porte imprime toujours la dernière version de ce ticket ;
+- **ou un ticket JSON sur une ligne**, comme pour `printr print` :
+  `{"cut":true,"blocks":[{"type":"title","text":"Bonjour"},{"type":"date"}]}`.
+
+N'importe quel générateur de QR codes convient, par exemple `qrencode -o matin.png 'Matin'`.
+
+**Réglage du scanner** (avec les codes de configuration de son manuel) :
+
+1. **Mode port série USB** (USB-COM, CDC-ACM), pas l'émulation de clavier : Linux le voit alors comme
+   `/dev/ttyACM0` sans pilote, alors qu'en mode clavier il taperait dans ce qui a le focus, avec des `{`
+   et des `"` qui dépendent de la disposition du clavier.
+2. **Un retour à la ligne en fin de code** (CR, LF ou CR LF), sans préfixe, suffixe, identifiant de
+   code ni changement de casse.
+3. **Que de l'ASCII** dans les codes : les scanners changent les lettres accentuées en vieilles pages de
+   code. Dans un ticket JSON, écris-les `\u00e9` (`"caf\u00e9"`), que Printr imprime correctement.
+
+Ensuite, règle `PRINTR_SCANNER` (ou **Réglages → Scanner de QR codes**). Le chemin `/dev/serial/by-id/…`
+vaut mieux que `/dev/ttyACM0`, car il ne change pas quand un autre appareil série est branché :
+
+```sh
+ls /dev/serial/by-id/                     # le nom stable du scanner
+PRINTR_SCANNER=/dev/serial/by-id/usb-…-if00
+```
+
+Printr a besoin du groupe `dialout` pour lire les ports série : `install.sh` et l'image s'en chargent ;
+sur une installation mise à jour depuis une version précédente, lance une fois
+`sudo usermod -aG dialout printr && sudo systemctl restart printr`. En conteneur, décommente les lignes
+du scanner dans `deploy/compose.yaml`.
+
+Mêmes règles que l'API HTTP : 60 blocs au plus, quota de l'heure (les impressions apparaissent comme
+« Scanner » dans l'historique), et file d'attente si l'imprimante est absente. Un code refusé (nom
+inconnu, JSON invalide) est noté dans l'historique avec la raison, et dans le journal. Le même code relu
+dans les 3 secondes est ignoré, car les scanners lisent souvent deux fois. Débranché, le scanner est
+retrouvé à son retour.
+
+Pour vérifier le scanner seul, avant Printr :
+
+```sh
+stty -F /dev/ttyACM0 -echo icrnl
+cat /dev/ttyACM0        # scanne un code : son contenu s'affiche sur une ligne
+```
+
+Quiconque peut présenter un code au scanner peut imprimer, dans la limite du quota de l'heure : installe-le
+à côté de l'imprimante, pas dehors.
+
+## Jumelage : imprimer chez un proche
+
+Deux Printr peuvent être jumelés : mamie, une tante ou quelqu'un loin de chez toi a le sien, et chacun
+imprime chez l'autre aussi simplement que chez soi. Personne n'ouvre de port ni ne loue de serveur : il
+suffit que les deux aient Internet, comme pour la météo.
+
+**Le jumelage** demande deux administrateurs et une invitation :
+
+1. Chacun donne un nom à son Printr dans **Mon compte → Jumelage** (« Maison », « Chez Mamie ») : c'est
+   ce que l'autre voit.
+2. L'un des deux touche **Créer une invitation** et envoie le code (`PRINTR1:…`) comme il veut : SMS,
+   mail, ou **Imprimer l'invitation**, avec son QR code, glissée dans une enveloppe. Elle sert une fois,
+   pendant 24 heures.
+3. L'autre la colle sous **Rejoindre un Printr**. Les deux écrans affichent alors le même **code de
+   contrôle** à 6 chiffres : comparez-les au téléphone pour en être sûrs. Un code différent veut dire que
+   quelqu'un d'autre a utilisé l'invitation avant : refuse la demande.
+4. Celui qui a invité touche **Accepter**. C'est fait.
+
+**Envoyer.** Dans le composeur et le petit mot, **Imprimer sur** choisit l'imprimante : ici, ou une
+imprimante jumelée. L'aperçu passe à la largeur de son papier et à sa langue : ce que tu vois est ce qui
+sortira là-bas. L'historique suit le ticket : en route, heures calmes, à valider, imprimé. On peut
+répondre à un ticket reçu par un petit mot (♡ dans l'historique). Un ticket enregistré peut aussi être
+**planifié vers un Printr jumelé** : il est construit à l'heure dite, la météo est donc fraîche, et
+l'heure est celle de chez l'autre si vous n'êtes pas dans le même fuseau.
+
+**Recevoir : c'est toi qui décides.** Pour chaque Printr jumelé, dans **Mon compte → Jumelage** :
+
+- **Accepter ses tickets** : désactivé, ils sont refusés, et l'expéditeur en est prévenu.
+- **Valider chaque ticket** : les tickets attendent dans **Tickets reçus en attente** qu'un
+  administrateur les imprime ou les rejette.
+- **Heures calmes** (par exemple de 21 h à 8 h) : les tickets arrivés pendant sortent à la fin.
+- **Tickets par heure** : par défaut, la même limite que pour les comptes d'ici
+  (`PRINTR_MAX_TICKETS_PER_HOUR`).
+- **Qui, ici, peut lui envoyer des tickets** : toute la famille, ou certains comptes seulement.
+
+Les droits vont dans un seul sens : laisser Chez Mamie imprimer ici ne te permet pas d'imprimer chez
+elle. Chacun peut mettre fin au jumelage à tout moment, et l'autre en est prévenu.
+
+**Le trajet.** Les tickets passent par un serveur [ntfy](https://ntfy.sh) public, `https://ntfy.sh` par
+défaut, chiffrés de bout en bout avec une clé que seuls les deux Printr connaissent : ntfy voit que deux
+adresses échangent des messages, jamais ce qu'ils disent. L'expéditeur calcule le ticket et envoie le
+résultat : le destinataire n'exécute aucun bloc et ne va rien chercher. Si l'autre Printr est éteint,
+l'expéditeur garde le ticket et le renvoie (au bout de 15 minutes, 1 heure, 3 heures, puis toutes les
+6 heures) jusqu'à ce qu'il arrive, pendant 3 jours au plus. ntfy.sh est gratuit dans certaines limites
+(250 messages par jour et par adresse Internet), très au-dessus de ce qu'envoie une famille.
+
+| Variable | Rôle |
+| --- | --- |
+| `PRINTR_PAIRING` | `off` coupe le jumelage : rien n'est envoyé ni reçu |
+| `PRINTR_PAIRING_SERVER` | Serveur ntfy des nouveaux jumelages (`https://ntfy.sh` par défaut) : un autre serveur public, ou le tien |
+| `PRINTR_PAIRING_TOKEN` | Jeton d'accès, pour un serveur ntfy protégé |
+
+Un jumelage garde le serveur sur lequel il a été créé : changer `PRINTR_PAIRING_SERVER` ne concerne que
+les nouveaux. Les jumelages et leurs clés sont dans `printr.json`, donc dans la sauvegarde : la restaurer
+sur une nouvelle machine garde les jumelages, mais ne fais pas tourner la même sauvegarde sur deux
+machines à la fois.
+
 ## Sécurité
 
 L'appli peut être ouverte sur Internet derrière un reverse proxy HTTPS (Caddy, nginx…). Elle
@@ -802,10 +918,10 @@ Raspberry Pi 3, 4, 5 et Zero 2 W (64 bits) : Raspberry Pi OS Lite avec Printr pr
    l'adresse indiquée par la box). Sinon, Printr imprime un ticket pour régler le Wi-Fi.
 
 L'image sert l'appli sur le port 80, sous le nom `printr`, avec la langue et le clavier français,
-le fuseau de Paris et le pays Wi-Fi FR (Imager les change), Barnum pour l'horoscope hors ligne, et
-ni compte ni SSH sauf si Imager les ajoute. Tout le reste se règle dans l'appli : le
-[premier lancement](#premier-lancement), puis les [réglages](#réglages). Pour construire l'image
-soi-même : [image/README.md](../image/README.md).
+le fuseau de Paris et le pays Wi-Fi FR (Imager les change), Barnum pour l'horoscope hors ligne,
+Vetuste Scripteur pour le vieux françois, et ni compte ni SSH sauf si Imager les ajoute. Tout le
+reste se règle dans l'appli : le [premier lancement](#premier-lancement), puis les
+[réglages](#réglages). Pour construire l'image soi-même : [image/README.md](../image/README.md).
 
 ### Première connexion au réseau
 
@@ -874,6 +990,8 @@ seule fois** et la clé Claude (facultative, voir aussi
 - installe la règle udev de l'imprimante USB (lien stable `/dev/tm88`) et charge `usblp` ;
 - clone [Barnum](https://github.com/XNinety9/Barnum) dans `/opt/barnum` (si `python3` et `git`
   sont là) ;
+- télécharge [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur) dans `/opt/vetuste`,
+  à une version figée dont il vérifie la somme de contrôle (si `python3` et `curl` sont là) ;
 - crée `/etc/printr.env` et le service, puis vérifie qu'il répond.
 
 **La relancer ne perd rien.** Avant toute modification, elle vérifie que les données sont
@@ -890,6 +1008,9 @@ nano /etc/printr.env                    # configuration (clé Claude, imprimante
 systemctl restart printr                # redémarrage
 journalctl -u printr -f                 # suivre les impressions
 ```
+
+Seule exception : quand Vetuste Scripteur manque ou change de version, `scripts/deploy.sh` l'installe
+dans `/opt/vetuste` et demande pour cela le mot de passe sudo, cette fois-là seulement.
 
 La plupart de la configuration se change aussi dans l'appli ([réglages](#réglages)) ; ce que fixe
 `/etc/printr.env` l'emporte.
@@ -952,7 +1073,7 @@ sudo deploy/install.sh --binary chemin/vers/printr
 
 Si la machine fait déjà tourner ses services en conteneurs (Home Assistant, WireGuard…), Printr peut
 les rejoindre. [`deploy/Dockerfile`](../deploy/Dockerfile) et [`deploy/compose.yaml`](../deploy/compose.yaml)
-emballent le binaire `printr` posé à côté d'eux, avec Barnum, sous un utilisateur sans privilège et
+emballent le binaire `printr` posé à côté d'eux, avec Barnum et Vetuste Scripteur, sous un utilisateur sans privilège et
 les mêmes garde-fous que le service systemd. Dans une archive de release, le binaire est déjà là ;
 depuis le dépôt, copier dans `deploy/` celui compilé pour la machine.
 

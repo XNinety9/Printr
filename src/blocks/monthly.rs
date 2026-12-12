@@ -221,6 +221,7 @@ mod tests {
             errors: Vec::new(),
             blocks: blocks.iter().map(|b| b.to_string()).collect(),
             paper_mm: paper,
+            pairing: None,
         }
     }
 

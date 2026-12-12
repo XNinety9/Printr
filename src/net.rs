@@ -21,7 +21,11 @@ pub fn agent(public_only: bool) -> ureq::Agent {
 
 /// Pareil, avec un autre délai (téléchargement d'une mise à jour).
 pub fn agent_with_timeout(public_only: bool, timeout: Duration) -> ureq::Agent {
-    let config = ureq::Agent::config_builder().timeout_global(Some(timeout)).build();
+    agent_with_config(public_only, ureq::Agent::config_builder().timeout_global(Some(timeout)).build())
+}
+
+/// Pareil, avec sa propre configuration (flux de longue durée du jumelage, par exemple).
+pub fn agent_with_config(public_only: bool, config: ureq::config::Config) -> ureq::Agent {
     if public_only {
         ureq::Agent::with_parts(config, DefaultConnector::new(), PublicOnly { local: local_prefixes() })
     } else {

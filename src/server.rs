@@ -80,6 +80,7 @@ impl crate::update::Host for App {
             errors: Vec::new(),
             blocks: Vec::new(),
             paper_mm: None,
+            pairing: None,
         });
         let _ = store.save();
         eprintln!("{}", tr!("mise à jour : redémarrage sur printr {}", "update: restarting on printr {}", update.to));
@@ -103,6 +104,22 @@ struct Pending {
     since: DateTime<Utc>,
     /// Longueur du ticket, comptée sur le rouleau quand il sort.
     paper_mm: u32,
+}
+
+/// Un ticket prêt à imprimer, avec ce qu'il faut pour l'historique.
+pub struct Built<'a> {
+    pub doc: crate::doc::Doc,
+    pub cut: bool,
+    /// Blocs en échec, déjà formatés.
+    pub errors: Vec<String>,
+    /// Types des blocs (« sudoku », « météo »…), pour le bilan du mois.
+    pub blocks: Vec<String>,
+    /// Liste de courses à vider de ce qui y figurait à cette heure-là, une fois imprimé.
+    pub clear_shopping_before: Option<DateTime<Utc>>,
+    pub by: &'a str,
+    pub label: &'a str,
+    /// Ticket reçu d'une instance jumelée.
+    pub pairing: Option<crate::pairing::Exchange>,
 }
 
 /// Résultat d'une impression, renvoyé à l'interface.
@@ -138,6 +155,11 @@ impl App {
     /// planifications ne comptent pas : elles sont réglées par les membres eux-mêmes.
     fn quota_exceeded(&self, by: &str) -> Option<Reply> {
         self.quota_message(by).map(|e| Reply::error(429, e))
+    }
+
+    /// Tickets par heure et par personne (`PRINTR_MAX_TICKETS_PER_HOUR`) ; 0 : sans limite.
+    pub fn max_per_hour(&self) -> usize {
+        self.max_per_hour
     }
 
     /// La raison du refus si `by` a atteint son quota de l'heure (HTTP, MQTT).
@@ -268,6 +290,27 @@ impl App {
         store
     }
 
+    /// Note dans l'historique un ticket refusé avant d'être construit (scanner : seul retour possible).
+    pub fn record_refused(&self, by: &str, label: &str, error: String) {
+        let mut store = self.lock_store();
+        store.record(HistoryEntry {
+            preview: None,
+            queued: None,
+            printed_at: None,
+            at: Utc::now(),
+            by: by.to_owned(),
+            label: label.to_owned(),
+            ok: false,
+            errors: vec![error],
+            blocks: Vec::new(),
+            paper_mm: None,
+            pairing: None,
+        });
+        if let Err(e) = store.save() {
+            eprintln!("{}", tr!("historique non enregistré : {e:#}", "history not saved: {e:#}"));
+        }
+    }
+
     /// Construit, imprime et note dans l'historique un ticket. Si l'imprimante est absente, le
     /// ticket, déjà mis en page, attend son retour dans la file.
     pub fn print(&self, ticket: &Ticket, by: &str, label: &str) -> Printed {
@@ -275,13 +318,30 @@ impl App {
         let (doc, reports) = ticket.build(&Ctx::web(false), &mut Silent);
         let errors: Vec<String> =
             reports.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{} : {e}", r.label))).collect();
+        let clears_shopping = ticket.blocks.iter().any(|b| matches!(b, Block::Shopping { clear: true, .. }));
+        self.print_built(Built {
+            doc,
+            cut: ticket.cut,
+            errors,
+            blocks: ticket.blocks.iter().map(|b| b.name().to_owned()).collect(),
+            clear_shopping_before: clears_shopping.then_some(started),
+            by,
+            label,
+            pairing: None,
+        })
+    }
+
+    /// Imprime un ticket déjà construit (ici, ou par une instance jumelée) et le note dans
+    /// l'historique ; file d'attente si l'imprimante est absente.
+    pub fn print_built(&self, built: Built) -> Printed {
+        let Built { doc, cut, errors, blocks, clear_shopping_before, by, label, pairing } = built;
         let mut stalled = false;
         let mut busy = false;
         let at = Utc::now();
         let paper_mm = (doc.height_dots() as f64 * 25.4 / 180.0).round() as u32;
         // Gardé jusqu'à l'historique : un envoi en suspens y est noté avant qu'on puisse le solder.
         let printer = self.printer.lock().unwrap_or_else(|e| e.into_inner());
-        let (failure, queued) = match crate::output::render(&doc, ticket.cut) {
+        let (failure, queued) = match crate::output::render(&doc, cut) {
             Err(e) => (Some(format!("{e:#}")), None),
             Ok(bytes) => {
                 // Un ticket précédent encore en suspens : celui-ci attend son tour dans la file. Plus de
@@ -345,8 +405,9 @@ impl App {
                 .cloned()
                 .chain(stalled.then(|| crate::output::Stalled::message().to_owned()))
                 .collect(),
-            blocks: ticket.blocks.iter().map(|b| b.name().to_owned()).collect(),
+            blocks,
             paper_mm: Some(paper_mm),
+            pairing,
         });
         // Liste de courses imprimée avec `clear` : on retire ce qui y figurait (pas ce qui a été
         // ajouté pendant l'impression). Un ticket en attente ne vide rien : la liste peut encore servir.
@@ -355,7 +416,7 @@ impl App {
         if printed_now && !stalled {
             store.data.paper.consume(paper_mm);
         }
-        if printed_now && ticket.blocks.iter().any(|b| matches!(b, Block::Shopping { clear: true, .. })) {
+        if let Some(started) = clear_shopping_before.filter(|_| printed_now) {
             store.data.shopping.retain(|item| item.added > started);
         }
         if let Err(e) = store.save() {
@@ -391,7 +452,11 @@ impl App {
             {
                 entry.errors.retain(|m| m != crate::output::Stalled::message());
                 match &outcome {
-                    Ok(()) => entry.printed_at = Some(Utc::now()),
+                    Ok(()) => {
+                        // Un ticket sorti de la file d'attente n'était pas encore marqué réussi.
+                        entry.ok = entry.ok || entry.errors.is_empty();
+                        entry.printed_at = Some(Utc::now());
+                    }
                     Err(reason) => {
                         entry.ok = false;
                         entry.errors.insert(0, reason.clone());
@@ -437,6 +502,8 @@ impl App {
             }
             // Sorti tout de suite (pas en suspens) : compté sur le rouleau.
             let mut out_now = false;
+            // Confié à l'imprimante mais pas encore sorti : `settle_pending` finira l'historique.
+            let mut stalled = false;
             let outcome = if job.at < limit {
                 Err(tr!(
                     "abandonné : imprimante absente pendant plus de {} h",
@@ -457,9 +524,19 @@ impl App {
                         // attendent qu'il soit sorti.
                         Err(e) if e.is::<crate::output::Stalled>() => {
                             if let Some(done) = e.downcast_ref::<crate::output::Stalled>().and_then(|s| s.take()) {
+                                // L'heure de l'entrée de l'historique : c'est par elle que
+                                // `settle_pending` la retrouve.
+                                let at = self
+                                    .lock_store()
+                                    .data
+                                    .history
+                                    .iter()
+                                    .find(|e| e.queued.as_deref() == Some(&job.id))
+                                    .map(|e| e.at);
+                                stalled = true;
                                 *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
                                     done,
-                                    at: None,
+                                    at,
                                     label: job.label.clone(),
                                     since: Utc::now(),
                                     paper_mm: self.queued_paper_mm(&job.id),
@@ -483,6 +560,7 @@ impl App {
                 entry.queued = None;
                 paper_mm = entry.paper_mm.unwrap_or(0);
                 match &outcome {
+                    Ok(()) if stalled => entry.errors.push(crate::output::Stalled::message().to_owned()),
                     Ok(()) => {
                         entry.ok = entry.errors.is_empty();
                         entry.printed_at = Some(Utc::now());
@@ -866,6 +944,31 @@ struct PrintRequest {
     ticket: Value,
     #[serde(default)]
     label: Option<String>,
+    /// Aperçu seulement : l'instance jumelée dont l'imprimante recevra le ticket.
+    #[serde(default)]
+    peer: Option<String>,
+}
+
+/// Ticket envoyé à une instance jumelée : comme `PrintRequest`, avec le destinataire de la réponse.
+#[derive(Deserialize)]
+struct PairingPrint {
+    ticket: Value,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
+}
+
+/// Nom de cette instance (`PUT /api/pairing/name`).
+#[derive(Deserialize)]
+struct PairingName {
+    name: String,
+}
+
+/// Code d'une invitation reçue (`POST /api/pairing/join`).
+#[derive(Deserialize)]
+struct PairingCode {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -888,6 +991,9 @@ struct ScheduleInput {
     time: String,
     #[serde(default = "yes")]
     enabled: bool,
+    /// Instance jumelée qui reçoit le ticket.
+    #[serde(default)]
+    peer: Option<String>,
 }
 
 fn yes() -> bool {
@@ -938,7 +1044,8 @@ impl TodoRequest {
     }
 }
 
-fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Result<Vec<Schedule>> {
+/// `peers` : les instances jumelées, dont une planification peut viser l'une.
+fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule], peers: &[String]) -> Result<Vec<Schedule>> {
     inputs
         .into_iter()
         .map(|s| {
@@ -956,9 +1063,14 @@ fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Resu
             if !valid_time {
                 bail!("{}", tr!("heure invalide : {}", "invalid time: {}", s.time));
             }
+            if let Some(peer) = &s.peer
+                && !peers.contains(peer)
+            {
+                bail!("{}", t("instance jumelée inconnue", "unknown paired instance"));
+            }
             let id = s.id.unwrap_or_else(|| store::new_id(6));
             let last_run = previous.iter().find(|p| p.id == id).and_then(|p| p.last_run);
-            Ok(Schedule { id, days, time: s.time, enabled: s.enabled, last_run })
+            Ok(Schedule { id, days, time: s.time, enabled: s.enabled, last_run, peer: s.peer })
         })
         .collect()
 }
@@ -1499,8 +1611,19 @@ fn handle(app: &App, request: &mut Request) -> Reply {
         (Method::Post, ["api", "preview"]) => {
             let input: PrintRequest = try_reply!(json_body(request));
             let ticket = try_reply!(parse_ticket(&input.ticket));
-            let (doc, reports) = ticket.build(&Ctx::web(false).for_preview(), &mut Silent);
-            let mut out = doc.to_json();
+            // Pour un pair : sa largeur de papier, sa langue et sa page de code.
+            let layout = match &input.peer {
+                Some(id) => {
+                    let store = app.lock_store();
+                    match store.data.pairing.peers.iter().find(|p| &p.id == id) {
+                        Some(peer) => crate::pairing::outbound::layout_for(peer),
+                        None => return Reply::error(404, t("instance jumelée inconnue", "unknown paired instance")),
+                    }
+                }
+                None => crate::layout::Layout::current(),
+            };
+            let (doc, reports) = layout.apply(|| ticket.build(&Ctx::web(false).for_preview(), &mut Silent));
+            let mut out = layout.apply(|| doc.to_json());
             out["cut"] = json!(ticket.cut);
             out["reports"] = json!(
                 reports
@@ -1560,7 +1683,8 @@ fn handle(app: &App, request: &mut Request) -> Reply {
             if input.name.trim().is_empty() {
                 return Reply::error(400, t("donne un nom à ton preset", "give your preset a name"));
             }
-            let schedules = match validate_schedules(input.schedules, &[]) {
+            let peers: Vec<String> = app.lock_store().data.pairing.peers.iter().map(|p| p.id.clone()).collect();
+            let schedules = match validate_schedules(input.schedules, &[], &peers) {
                 Ok(s) => s,
                 Err(e) => return e.into(),
             };
@@ -1606,7 +1730,8 @@ fn handle(app: &App, request: &mut Request) -> Reply {
                 Some(input) => {
                     try_reply!(parse_ticket(&input.ticket));
                     let previous = store.data.presets[index].schedules.clone();
-                    let schedules = match validate_schedules(input.schedules, &previous) {
+                    let peers: Vec<String> = store.data.pairing.peers.iter().map(|p| p.id.clone()).collect();
+                    let schedules = match validate_schedules(input.schedules, &previous, &peers) {
                         Ok(s) => s,
                         Err(e) => return e.into(),
                     };
@@ -1717,6 +1842,123 @@ fn handle(app: &App, request: &mut Request) -> Reply {
             let store = app.lock_store();
             let recent: Vec<&HistoryEntry> = store.data.history.iter().rev().take(100).collect();
             Reply::ok(json!(recent))
+        }
+        // Jumelage : l'administrateur gère les instances jumelées ; tout compte envoie aux pairs.
+        (Method::Get, ["api", "pairing"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            Reply::ok(try_reply!(crate::pairing::admin::snapshot(app).map_err(Reply::from)))
+        }
+        (Method::Put, ["api", "pairing", "name"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let input: PairingName = try_reply!(json_body(request));
+            try_reply!(crate::pairing::admin::set_name(app, &input.name).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "invitations"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let inv = try_reply!(crate::pairing::admin::invite(app).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true, "id": inv.id, "code": inv.code, "expires": inv.expires }))
+        }
+        (Method::Delete, ["api", "pairing", "invitations", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::cancel_invitation(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "join"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let input: PairingCode = try_reply!(json_body(request));
+            let j = try_reply!(crate::pairing::admin::join(app, &input.code).map_err(Reply::from));
+            Reply::ok(json!({
+                "ok": true,
+                "topic": j.topic,
+                "fingerprint": crate::pairing::crypto::display_fingerprint(&j.fingerprint),
+                "check": j.check,
+                "expires": j.expires,
+            }))
+        }
+        (Method::Delete, ["api", "pairing", "joining", topic]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::cancel_join(app, topic).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "requests", invitation, fingerprint, "accept"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let name = try_reply!(crate::pairing::admin::accept(app, invitation, fingerprint).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true, "name": name }))
+        }
+        (Method::Delete, ["api", "pairing", "requests", invitation, fingerprint]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::reject_request(app, invitation, fingerprint).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Get, ["api", "pairing", "peers"]) => {
+            Reply::ok(crate::pairing::admin::peers_for(app, user_id.as_deref()))
+        }
+        (Method::Put, ["api", "pairing", "peers", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let update: crate::pairing::admin::PeerUpdate = try_reply!(json_body(request));
+            try_reply!(crate::pairing::admin::update_peer(app, id, update).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Delete, ["api", "pairing", "peers", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::revoke(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "peers", id, "print"]) => {
+            let input: PairingPrint = try_reply!(json_body(request));
+            let ticket = try_reply!(parse_ticket(&input.ticket));
+            let label = input.label.unwrap_or_else(|| t("Ticket composé", "Composed ticket").to_owned());
+            if let Some(refused) = app.quota_exceeded(&by) {
+                return refused;
+            }
+            let sent = try_reply!(
+                crate::pairing::outbound::send_ticket(
+                    app,
+                    id,
+                    &ticket,
+                    &by,
+                    user_id.as_deref(),
+                    &label,
+                    input.reply_to,
+                )
+                .map_err(Reply::from)
+            );
+            Reply::json(202, json!({ "ok": true, "message": sent.message, "errors": sent.errors }))
+        }
+        (Method::Post, ["api", "pairing", "inbox", id, "approve"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::approve(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Delete, ["api", "pairing", "inbox", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::reject_ticket(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
         }
         // Routes historiques pour les scripts et raccourcis.
         (Method::Post, ["print"]) | (Method::Post, ["todo"]) => {
@@ -1830,6 +2072,8 @@ pub fn serve(listen: &str, token: Option<String>, target: Target) -> Result<()> 
 
     crate::scheduler::spawn(Arc::clone(&app));
     crate::mqtt::spawn(Arc::clone(&app));
+    crate::scanner::spawn(Arc::clone(&app));
+    crate::pairing::service::spawn(Arc::clone(&app));
     crate::wifi::spawn(Arc::clone(&app), listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8080));
     // L'imprimante est-elle là ? Toutes les 10 secondes ; c'est aussi ce qui vide la file d'attente.
     {
@@ -1910,12 +2154,23 @@ mod tests {
 
     #[test]
     fn schedules_are_validated() {
-        let ok = vec![ScheduleInput { id: None, days: vec![5, 1, 1], time: "08:30".into(), enabled: true }];
-        let s = validate_schedules(ok, &[]).unwrap();
+        let ok = vec![ScheduleInput { id: None, days: vec![5, 1, 1], time: "08:30".into(), enabled: true, peer: None }];
+        let s = validate_schedules(ok, &[], &[]).unwrap();
         assert_eq!(s[0].days, vec![1, 5]);
-        let bad_time = vec![ScheduleInput { id: None, days: vec![1], time: "25:00".into(), enabled: true }];
-        assert!(validate_schedules(bad_time, &[]).is_err());
-        let bad_day = vec![ScheduleInput { id: None, days: vec![8], time: "08:00".into(), enabled: true }];
-        assert!(validate_schedules(bad_day, &[]).is_err());
+        let bad_time = vec![ScheduleInput { id: None, days: vec![1], time: "25:00".into(), enabled: true, peer: None }];
+        assert!(validate_schedules(bad_time, &[], &[]).is_err());
+        let bad_day = vec![ScheduleInput { id: None, days: vec![8], time: "08:00".into(), enabled: true, peer: None }];
+        assert!(validate_schedules(bad_day, &[], &[]).is_err());
+        let to_peer = || {
+            vec![ScheduleInput {
+                id: None,
+                days: vec![1],
+                time: "08:00".into(),
+                enabled: true,
+                peer: Some("SOPHIE".into()),
+            }]
+        };
+        assert!(validate_schedules(to_peer(), &[], &[]).is_err(), "pair inconnu");
+        assert_eq!(validate_schedules(to_peer(), &[], &["SOPHIE".into()]).unwrap()[0].peer.as_deref(), Some("SOPHIE"));
     }
 }

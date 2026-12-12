@@ -40,6 +40,7 @@ mod sudoku;
 mod sun;
 mod takuzu;
 mod train_tracks;
+pub mod vetuste;
 mod weather;
 mod weather_icon;
 mod wifi;
@@ -131,12 +132,16 @@ pub struct Ticket {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Block {
+    // `text` facultatif : l'appli retire les champs vides, et un bloc qu'on vient d'ajouter ne doit
+    // pas faire échouer l'aperçu de tout le ticket.
     Title {
+        #[serde(default)]
         text: String,
         #[serde(default = "two")]
         size: u8,
     },
     Text {
+        #[serde(default)]
         text: String,
         #[serde(default)]
         bold: bool,
@@ -351,6 +356,18 @@ pub enum Block {
         /// Autre série de formules pour le même ciel (`--sel` de Barnum).
         #[serde(default)]
         variant: Option<String>,
+    },
+    /// Texte en vieux parler, façon *Les Visiteurs*, gravé en gothique par Vetuste Scripteur.
+    #[serde(alias = "vieux_francais", alias = "vetuste_scripteur")]
+    Vetuste {
+        #[serde(default)]
+        text: String,
+        /// 0 : vocabulaire seul, 1 : léger accent, 2 : *Les Visiteurs*, 3 : grimoire illisible.
+        #[serde(default = "two")]
+        level: u8,
+        /// Sans seed, celle du jour : le même rendu toute la journée, aperçu compris.
+        #[serde(default)]
+        seed: Option<u64>,
     },
     /// Pictogramme dessiné : cœur, étoile, soleil, fleur, sourire.
     Picto {
@@ -789,6 +806,7 @@ impl Block {
             Block::Workout { .. } => i18n::t("défi sportif", "workout"),
             Block::Picto { .. } => i18n::t("pictogramme", "pictogram"),
             Block::Barnum { .. } => i18n::t("horoscope Barnum", "Barnum horoscope"),
+            Block::Vetuste { .. } => i18n::t("vieux françois", "Old French"),
             Block::News { .. } => i18n::t("actualités", "news"),
         }
     }
@@ -796,7 +814,7 @@ impl Block {
     /// Nom du bloc, précisé par son paramètre principal : « météo · Lyon ».
     pub fn label(&self) -> String {
         let detail = match self {
-            Block::Title { text, .. } => Some(text.chars().take(24).collect()),
+            Block::Title { text, .. } | Block::Vetuste { text, .. } => Some(text.chars().take(24).collect()),
             Block::Weather { location, .. } | Block::AirQuality { location, .. } => {
                 pick_location(location, city().as_deref())
             }
@@ -1020,6 +1038,9 @@ impl Block {
                 };
                 doc = barnum::build(who, ctx.today, *sky, variant.as_deref())?;
             }
+            Block::Vetuste { text, level, seed } => {
+                doc = vetuste::build(text, *level, seed.unwrap_or_else(|| vetuste::daily_seed(ctx.today)))?;
+            }
             Block::PetitBac { letter, categories, count, players, seed } => {
                 doc = petit_bac::build(*letter, categories, *count, *players, *seed);
             }
@@ -1102,13 +1123,16 @@ impl Ticket {
         let mut done: Vec<Option<(Doc, Report)>> = self.blocks.iter().map(|_| None).collect();
         progress.start(&labels);
 
+        // Chaque bloc a son fil : on lui passe la mise en page de celui-ci (ticket mis en page pour
+        // l'imprimante d'une instance jumelée, exemples dans l'autre langue).
+        let layout = crate::layout::Layout::current();
         std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel();
             for (i, block) in self.blocks.iter().enumerate() {
                 let tx = tx.clone();
                 s.spawn(move || {
                     let start = Instant::now();
-                    let result = std::panic::catch_unwind(AssertUnwindSafe(|| block.build(ctx)))
+                    let result = std::panic::catch_unwind(AssertUnwindSafe(|| layout.apply(|| block.build(ctx))))
                         .unwrap_or_else(|_| Err(anyhow::anyhow!(i18n::t("erreur interne", "internal error"))))
                         .map_err(|e| format!("{e:#}"));
                     let _ = tx.send((i, result, start.elapsed()));
@@ -1186,6 +1210,23 @@ impl Progress for Silent {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_are_built_with_the_layout_of_the_caller() {
+        let t: Ticket = serde_json::from_value(serde_json::json!({
+            "blocks": [{ "type": "text", "text": "mot ".repeat(40) }]
+        }))
+        .unwrap();
+        let widest = |layout: crate::layout::Layout| {
+            let (doc, _) = layout.apply(|| t.build(&Ctx::new(false).for_preview(), &mut Silent));
+            doc.ops.iter().filter_map(|op| if let Op::Line { text, .. } = op { Some(text.len()) } else { None }).max()
+        };
+        let here = crate::layout::Layout::current();
+        assert!(widest(here).unwrap() <= 42);
+        // Pour une imprimante de 576 points : 48 colonnes, même dans le fil du bloc.
+        let wide = widest(crate::layout::Layout { paper_dots: 576, ..here }).unwrap();
+        assert!(wide > 42 && wide <= 48, "{wide}");
+    }
 
     #[test]
     fn parses_ticket_with_defaults() {
@@ -1328,6 +1369,27 @@ mod tests {
         assert_eq!(reports.iter().filter(|r| r.error.is_some()).count(), 1);
         assert!(preview.contains("avant") && preview.contains("après"));
         assert!(preview.contains("image indisponible"));
+    }
+
+    /// L'appli retire les champs vides : un bloc de texte qu'on vient d'ajouter arrive sans `text`.
+    #[test]
+    fn empty_text_blocks_still_parse() {
+        let t: Ticket = serde_json::from_str(
+            r#"{"blocks": [{"type": "title"}, {"type": "text"}, {"type": "vetuste", "level": 2}]}"#,
+        )
+        .unwrap();
+        let ctx = Ctx {
+            today: NaiveDate::from_ymd_opt(2026, 10, 7).unwrap(),
+            http: ureq::agent(),
+            claude: None,
+            cache: None,
+            refresh: false,
+            preview: true,
+            local: true,
+        };
+        let (doc, reports) = t.build(&ctx, &mut Silent);
+        assert_eq!(reports.iter().filter(|r| r.error.is_some()).count(), 1);
+        assert!(doc.preview(true).contains("texte vide"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use escpos::driver::Driver;
 use escpos::printer::Printer;
 use escpos::utils::*;
 use image::GrayImage;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{cp858, raster};
 
@@ -18,7 +18,7 @@ fn columns_b() -> usize {
     raster::paper_dots() as usize / 9
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Align {
     #[default]
@@ -366,6 +366,12 @@ impl Doc {
     }
 }
 
+/// Seuil du noir, identique à celui de la crate `escpos` (`<= 128`) : une image passée en 1 bit
+/// s'imprime exactement comme l'original.
+pub(crate) fn is_black(v: u8) -> bool {
+    v <= 128
+}
+
 /// Largeur de l'aperçu : celle de la police B, la plus étroite.
 fn paper() -> usize {
     columns_b()
@@ -384,9 +390,25 @@ fn qr_modules(len: usize) -> u32 {
 }
 
 /// Bandeaux de section sans aplat noir (`PRINTR_HEADER_STYLE=plain`).
-fn plain_headers() -> bool {
+pub fn plain_headers() -> bool {
     static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PLAIN.get_or_init(|| std::env::var("PRINTR_HEADER_STYLE").is_ok_and(|v| v.trim() == "plain"))
+    FORCED_PLAIN.get().unwrap_or_else(|| {
+        *PLAIN.get_or_init(|| std::env::var("PRINTR_HEADER_STYLE").is_ok_and(|v| v.trim() == "plain"))
+    })
+}
+
+thread_local! {
+    /// Style de bandeau imposé le temps d'un appel à `with_plain_headers`.
+    static FORCED_PLAIN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exécute `f` avec ce style de bandeau, sur ce fil seulement : pour mettre en page un ticket
+/// destiné à l'imprimante d'une instance jumelée.
+pub fn with_plain_headers<T>(plain: bool, f: impl FnOnce() -> T) -> T {
+    let before = FORCED_PLAIN.replace(Some(plain));
+    let out = f();
+    FORCED_PLAIN.set(before);
+    out
 }
 
 /// Ligne d'aperçu : la police A (42 colonnes) est centrée sur la largeur du papier (56),
@@ -505,7 +527,7 @@ fn image_preview(img: &GrayImage) -> Vec<String> {
         for y in y0..y1.min(h) {
             for x in x0..x1.min(w) {
                 total += 1;
-                black += u32::from(img.get_pixel(x, y).0[0] < 128);
+                black += u32::from(is_black(img.get_pixel(x, y).0[0]));
             }
         }
         total > 0 && black * 4 > total
@@ -528,6 +550,23 @@ fn image_preview(img: &GrayImage) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_style_follows_the_layout() {
+        let lines = |plain| {
+            with_plain_headers(plain, || {
+                let mut doc = Doc::new();
+                doc.header("Météo");
+                doc.ops
+                    .iter()
+                    .filter_map(|op| if let Op::Line { style, .. } = op { Some(style.reverse) } else { None })
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Bandeau inversé, ou titre en gras puis un trait, sans aplat noir.
+        assert_eq!(lines(false), vec![true]);
+        assert_eq!(lines(true), vec![false, false]);
+    }
 
     #[test]
     fn wraps_on_words() {

@@ -16,7 +16,25 @@ pub const PRINT_WIDTH: u32 = 512;
 /// des imprimantes 80 mm à 203 dpi). Les dessins gardent `PRINT_WIDTH` et sont centrés.
 pub fn paper_dots() -> u32 {
     static DOTS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    if let Some(forced) = FORCED_DOTS.get() {
+        return forced;
+    }
     *DOTS.get_or_init(|| if std::env::var("PRINTR_PAPER_WIDTH").is_ok_and(|v| v.trim() == "576") { 576 } else { 512 })
+}
+
+thread_local! {
+    /// Largeur imposée le temps d'un appel à `with_paper_dots`.
+    static FORCED_DOTS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exécute `f` comme si le papier faisait `dots` points (512 ou 576), sur ce fil seulement : pour
+/// mettre en page un ticket destiné à l'imprimante d'une instance jumelée.
+pub fn with_paper_dots<T>(dots: u32, f: impl FnOnce() -> T) -> T {
+    let dots = if dots == 576 { 576 } else { 512 };
+    let before = FORCED_DOTS.replace(Some(dots));
+    let out = f();
+    FORCED_DOTS.set(before);
+    out
 }
 
 /// Hauteur des bandes envoyées en `GS v 0`, pour ne pas saturer le tampon de l'imprimante.

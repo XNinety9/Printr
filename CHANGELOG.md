@@ -9,23 +9,50 @@ Pierre-Simon Fournier, Johannes Gutenberg, Richard Hoe, Frederic Ives, Nicolas J
 Koenig, Tolbert Lanston…
 
 ## [Unreleased]
-- **rotating images** add a 'Rotate' button in the crop dialog of Photo block. Also update photo formats:
-  'original', 'square', '3/4', '9/16'.
 
 ### Added
+- **Pairing** (#48): two Printrs, in two homes, can print on each other's printer, with no port to open
+  and no server to rent. In **My account → Pairing**, one administrator creates an invitation (a code to
+  send, or printed with a QR code), the other pastes it, both see the same check code, and the first
+  accepts. **Print on** in the composer and the little note then sends to the other printer, with the
+  preview at its paper width and in its language; the history follows each ticket (on its way, quiet
+  hours, awaiting approval, printed), a received ticket can be answered with a little note, and a saved
+  ticket can be scheduled to a paired Printr, at the other one's time. The recipient decides: accept or
+  pause, approve each ticket, quiet hours, tickets per hour, and which local accounts may send. Tickets
+  travel through a public [ntfy](https://ntfy.sh) server, encrypted end to end; the sender keeps each
+  one and sends it again until it arrives, for up to 3 days. `PRINTR_PAIRING=off` turns it off,
+  `PRINTR_PAIRING_SERVER` and `PRINTR_PAIRING_TOKEN` choose another ntfy server. Nothing is contacted
+  until an invitation is created or used.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
   when printed, so drawn blocks keep their 512-dot layout. Without the setting, nothing changes.
+- **USB QR code scanner** (#43): set `PRINTR_SCANNER` to the scanner's serial port (also in the app's
+  settings), and each scanned code prints a ticket: a one-line JSON ticket, as `printr print` takes, or
+  the name of a shared ticket, so a code stuck on the fridge always prints its latest version. Same
+  rules as the HTTP API and MQTT (hourly quota, queue), “Scanner” in the history, refused codes noted
+  there too, and the scanner is found again when plugged back in.
+- **“Old French” block** (`vetuste`): French text rewritten in mock Old French, *Les Visiteurs* style,
+  and engraved in blackletter across the full width by
+  [Vetuste Scripteur](https://github.com/XNinety9/vetuste_scripteur) 1.1.1, offline. Four levels, from
+  vocabulary only to an unreadable grimoire; the wording changes every day, and the preview shows the
+  ticket that will print. The Raspberry Pi image, `install.sh`, `scripts/deploy.sh` and the Docker
+  image install it in `/opt/vetuste`, at a pinned version whose checksum is verified, and Printr finds
+  it there; elsewhere, set `PRINTR_VETUSTE`.
 - **`PRINTR_HEADER_STYLE=plain`** for printers that garble reversed text (section headers come out as an
   unreadable black band), also set in the app (My account → Settings → Section headers): the title is
   printed in bold over a rule, with no black band. Without the setting, nothing changes.
 
 ### Changed
+- **Photo cropping** (#62): a **Rotate** button turns the photo a quarter turn, and the frame formats
+  are now Original (the photo's own shape), Square, 3:4 and 9:16; Original replaces Landscape.
 - **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
   scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
 
 ### Fixed
+- **A queued ticket that the printer took but held back** (cover open, paper out) was shown as printed
+  at once, and stayed so even if it never came out. It now shows as waiting until it is out, and any
+  failure is noted in the history.
 - **Mental math, anagram, categories, word search and glitch on 576-dot paper**
   (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
   follow the paper's column count. Nothing changes on 512-dot paper.
@@ -34,6 +61,16 @@ Koenig, Tolbert Lanston…
 - **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
   validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
   withdrawn from crates.io replaced. The unused `rss` dependency is gone.
+
+### Upgrading
+- The “Old French” block needs Vetuste Scripteur, which automatic updates do not install.
+  `scripts/deploy.sh` and `install.sh` install it (the sudo password is asked once); by hand, put
+  [`vetuste-scripteur.pyz`](https://github.com/XNinety9/vetuste_scripteur/releases/download/v1.1.1/vetuste-scripteur.pyz)
+  in `/opt/vetuste/`, readable by the `printr` user: Printr finds it there, `PRINTR_VETUSTE` is only
+  needed elsewhere. Without it, the block prints an explanation and the rest of the ticket prints
+  normally.
+- To use a scanner on an installation upgraded automatically, give Printr access to serial ports once:
+  `sudo usermod -aG dialout printr && sudo systemctl restart printr` (new installations do it already).
 
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
