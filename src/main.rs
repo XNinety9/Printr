@@ -24,6 +24,7 @@ mod layout;
 mod mqtt;
 mod net;
 mod output;
+mod pairing;
 mod raster;
 mod scanner;
 mod scheduler;
@@ -33,10 +34,6 @@ mod store;
 mod ui;
 mod update;
 mod wifi;
-// Jumelage (2.1), en cours : retirer `allow` quand le serveur s'en servira.
-#[allow(dead_code)]
-mod pairing;
-#[allow(dead_code)]
 mod wire;
 
 use crate::i18n::t;

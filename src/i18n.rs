@@ -17,7 +17,7 @@ pub enum Lang {
 }
 
 impl Lang {
-    fn parse(value: &str) -> Option<Lang> {
+    pub fn parse(value: &str) -> Option<Lang> {
         match value.trim().to_ascii_lowercase().get(..2)? {
             "fr" => Some(Lang::Fr),
             "en" => Some(Lang::En),

@@ -157,6 +157,11 @@ impl App {
         self.quota_message(by).map(|e| Reply::error(429, e))
     }
 
+    /// Tickets par heure et par personne (`PRINTR_MAX_TICKETS_PER_HOUR`) ; 0 : sans limite.
+    pub fn max_per_hour(&self) -> usize {
+        self.max_per_hour
+    }
+
     /// La raison du refus si `by` a atteint son quota de l'heure (HTTP, MQTT).
     pub fn quota_message(&self, by: &str) -> Option<String> {
         if self.max_per_hour == 0 || by == "planification" {
@@ -939,6 +944,28 @@ struct PrintRequest {
     ticket: Value,
     #[serde(default)]
     label: Option<String>,
+}
+
+/// Ticket envoyé à une instance jumelée : comme `PrintRequest`, avec le destinataire de la réponse.
+#[derive(Deserialize)]
+struct PairingPrint {
+    ticket: Value,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
+}
+
+/// Nom de cette instance (`PUT /api/pairing/name`).
+#[derive(Deserialize)]
+struct PairingName {
+    name: String,
+}
+
+/// Code d'une invitation reçue (`POST /api/pairing/join`).
+#[derive(Deserialize)]
+struct PairingCode {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -1791,6 +1818,123 @@ fn handle(app: &App, request: &mut Request) -> Reply {
             let recent: Vec<&HistoryEntry> = store.data.history.iter().rev().take(100).collect();
             Reply::ok(json!(recent))
         }
+        // Jumelage : l'administrateur gère les instances jumelées ; tout compte envoie aux pairs.
+        (Method::Get, ["api", "pairing"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            Reply::ok(try_reply!(crate::pairing::admin::snapshot(app).map_err(Reply::from)))
+        }
+        (Method::Put, ["api", "pairing", "name"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let input: PairingName = try_reply!(json_body(request));
+            try_reply!(crate::pairing::admin::set_name(app, &input.name).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "invitations"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let inv = try_reply!(crate::pairing::admin::invite(app).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true, "id": inv.id, "code": inv.code, "expires": inv.expires }))
+        }
+        (Method::Delete, ["api", "pairing", "invitations", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::cancel_invitation(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "join"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let input: PairingCode = try_reply!(json_body(request));
+            let j = try_reply!(crate::pairing::admin::join(app, &input.code).map_err(Reply::from));
+            Reply::ok(json!({
+                "ok": true,
+                "topic": j.topic,
+                "fingerprint": crate::pairing::crypto::display_fingerprint(&j.fingerprint),
+                "check": j.check,
+                "expires": j.expires,
+            }))
+        }
+        (Method::Delete, ["api", "pairing", "joining", topic]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::cancel_join(app, topic).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "requests", invitation, fingerprint, "accept"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let name = try_reply!(crate::pairing::admin::accept(app, invitation, fingerprint).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true, "name": name }))
+        }
+        (Method::Delete, ["api", "pairing", "requests", invitation, fingerprint]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::reject_request(app, invitation, fingerprint).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Get, ["api", "pairing", "peers"]) => {
+            Reply::ok(crate::pairing::admin::peers_for(app, user_id.as_deref()))
+        }
+        (Method::Put, ["api", "pairing", "peers", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            let update: crate::pairing::admin::PeerUpdate = try_reply!(json_body(request));
+            try_reply!(crate::pairing::admin::update_peer(app, id, update).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Delete, ["api", "pairing", "peers", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::revoke(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Post, ["api", "pairing", "peers", id, "print"]) => {
+            let input: PairingPrint = try_reply!(json_body(request));
+            let ticket = try_reply!(parse_ticket(&input.ticket));
+            let label = input.label.unwrap_or_else(|| t("Ticket composé", "Composed ticket").to_owned());
+            if let Some(refused) = app.quota_exceeded(&by) {
+                return refused;
+            }
+            let sent = try_reply!(
+                crate::pairing::outbound::send_ticket(
+                    app,
+                    id,
+                    &ticket,
+                    &by,
+                    user_id.as_deref(),
+                    &label,
+                    input.reply_to,
+                )
+                .map_err(Reply::from)
+            );
+            Reply::json(202, json!({ "ok": true, "message": sent.message, "errors": sent.errors }))
+        }
+        (Method::Post, ["api", "pairing", "inbox", id, "approve"]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::approve(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
+        (Method::Delete, ["api", "pairing", "inbox", id]) => {
+            if !user_id.as_deref().is_some_and(|me| app.lock_store().is_admin(me)) {
+                return Reply::error(403, t("réservé à l'administrateur", "reserved for the administrator"));
+            }
+            try_reply!(crate::pairing::admin::reject_ticket(app, id).map_err(Reply::from));
+            Reply::ok(json!({ "ok": true }))
+        }
         // Routes historiques pour les scripts et raccourcis.
         (Method::Post, ["print"]) | (Method::Post, ["todo"]) => {
             let preview = query.split('&').any(|p| p == "preview" || p.starts_with("preview="));
@@ -1904,6 +2048,7 @@ pub fn serve(listen: &str, token: Option<String>, target: Target) -> Result<()> 
     crate::scheduler::spawn(Arc::clone(&app));
     crate::mqtt::spawn(Arc::clone(&app));
     crate::scanner::spawn(Arc::clone(&app));
+    crate::pairing::service::spawn(Arc::clone(&app));
     crate::wifi::spawn(Arc::clone(&app), listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(8080));
     // L'imprimante est-elle là ? Toutes les 10 secondes ; c'est aussi ce qui vide la file d'attente.
     {

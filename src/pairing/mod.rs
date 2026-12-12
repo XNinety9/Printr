@@ -4,11 +4,15 @@
 //! (`handshake`) et partagent ensuite une clé, qui chiffre leurs messages (`crypto`). Ceux-ci
 //! passent par un serveur ntfy public, qui ne voit que des enveloppes chiffrées.
 
+pub mod admin;
 pub mod crypto;
 pub mod handshake;
+pub mod inbound;
 pub mod messages;
 pub mod ntfy;
+pub mod outbound;
 pub mod rules;
+pub mod service;
 
 use anyhow::Result;
 use base64::Engine;
@@ -165,6 +169,20 @@ pub struct PairingData {
     /// Invitations reçues et utilisées ici, en attente de l'acceptation de l'autre côté.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joining: Vec<handshake::Joining>,
+    /// Messages à publier (`outbound`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outbox: Vec<outbound::Outgoing>,
+    /// Tickets reçus qui attendent : fin des heures calmes, ou validation (`inbound`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<inbound::Held>,
+    /// Où reprendre la lecture, par serveur ntfy.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub cursors: std::collections::BTreeMap<String, ntfy::Cursor>,
+    /// Nos capacités telles qu'annoncées en dernier aux pairs, et quand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced: Option<Caps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announced_at: Option<DateTime<Utc>>,
 }
 
 impl PairingData {

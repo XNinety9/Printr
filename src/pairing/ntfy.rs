@@ -161,7 +161,9 @@ impl Server {
         Ok(message.id)
     }
 
-    /// Ce qui est arrivé sur ces sujets depuis `since` (une date Unix, ou « all »), sans attendre.
+    /// Ce qui est arrivé sur ces sujets depuis `since` (une date Unix, ou « all »), sans attendre
+    /// (le service s'abonne : la relecture ne sert qu'aux tests contre un vrai serveur).
+    #[cfg(test)]
     pub fn poll(&self, topics: &[String], since: &str) -> Result<Vec<Message>> {
         let url = format!("{}/{}/json", self.base, topics.join(","));
         let response = self

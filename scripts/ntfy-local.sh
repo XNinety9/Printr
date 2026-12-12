@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lance un serveur ntfy local pour essayer le jumelage sans dépenser le quota de ntfy.sh, et pour
 # simuler ses limites : messages et pièces jointes gardés quelques minutes seulement.
-#   scripts/ntfy-local.sh [--port N] [--cache DURÉE] [--attachments DURÉE]
+#   scripts/ntfy-local.sh [--port N] [--cache DURÉE] [--attachments DURÉE] [--keepalive DURÉE]
 # Par défaut http://127.0.0.1:2586, messages gardés 12 h et pièces jointes 3 h, comme ntfy.sh.
 # Le binaire (version figée, empreinte vérifiée) est gardé dans ~/.cache/printr/.
 set -euo pipefail
@@ -15,11 +15,13 @@ declare -A SHA256=(
 PORT=2586
 CACHE=12h
 ATTACHMENTS=3h
+KEEPALIVE=45s
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift ;;
     --cache) CACHE=$2; shift ;;
     --attachments) ATTACHMENTS=$2; shift ;;
+    --keepalive) KEEPALIVE=$2; shift ;;
     -h | --help) sed -n '2,5s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) echo "option inconnue : $1 (voir --help)" >&2; exit 1 ;;
   esac
@@ -66,7 +68,8 @@ cache-duration: "$CACHE"
 attachment-cache-dir: "$DATA/attachments"
 attachment-expiry-duration: "$ATTACHMENTS"
 attachment-file-size-limit: "2M"
-keepalive-interval: "45s"
+keepalive-interval: "$KEEPALIVE"
+manager-interval: "10s"
 EOF
 
 printf '%s▸%s ntfy sur %shttp://127.0.0.1:%s%s %s(messages %s, pièces jointes %s ; Ctrl-C pour arrêter)%s\n' \

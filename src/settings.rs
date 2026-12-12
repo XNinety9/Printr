@@ -54,6 +54,9 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("PRINTR_QUEUE_HOURS", Kind::Number(1, 168)),
     ("PRINTR_UPDATE_CHECK", Kind::Choice(&["off"])),
     ("PRINTR_AUTO_UPDATE", Kind::Choice(&["auto"])),
+    ("PRINTR_PAIRING", Kind::Choice(&["off"])),
+    ("PRINTR_PAIRING_SERVER", Kind::Text),
+    ("PRINTR_PAIRING_TOKEN", Kind::Secret),
 ];
 
 fn kind(key: &str) -> Option<Kind> {
@@ -113,6 +116,13 @@ pub fn check(key: &str, value: &str) -> Result<String> {
     }
     if value.chars().any(char::is_control) || value.len() > 500 {
         bail!("{}", tr!("valeur invalide pour {key}", "invalid value for {key}"));
+    }
+    // Serveur ntfy : https (ou localhost), et la forme normalisée (sans barre finale) est celle qu'on garde.
+    if key == "PRINTR_PAIRING_SERVER" {
+        match crate::pairing::handshake::valid_server(value) {
+            Ok(server) => return Ok(server),
+            Err(e) => bail!("{}", tr!("adresse de serveur ntfy invalide : {e}", "invalid ntfy server address: {e}")),
+        }
     }
     match kind {
         // Un jeton trop court empêcherait le serveur de démarrer (voir `main`).
@@ -200,6 +210,11 @@ mod tests {
         assert!(check("PRINTR_TOKEN", "court").is_err(), "le serveur refuserait de démarrer");
         assert!(check("PRINTR_TOKEN", "0123456789abcdef").is_ok());
         assert!(check("PRINTR_DATA_DIR", "/tmp").is_err(), "pas modifiable depuis l'appli");
+        assert_eq!(check("PRINTR_PAIRING_SERVER", "https://ntfy.sh/").unwrap(), "https://ntfy.sh");
+        assert!(check("PRINTR_PAIRING_SERVER", "ntfy.sh").is_err());
+        assert!(check("PRINTR_PAIRING_SERVER", "http://example.com").is_err());
+        assert!(check("PRINTR_PAIRING", "off").is_ok());
+        assert!(check("PRINTR_PAIRING", "maybe").is_err());
     }
 
     #[test]
