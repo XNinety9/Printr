@@ -819,3 +819,21 @@ textarea.input.code { font-family: var(--mono); font-size: 13px; line-height: 1.
   padding: 10px 14px; border-radius: 14px; background: var(--warn-soft); color: var(--warn); font-size: 14px; font-weight: 600;
 }
 .printer-banner .emoji { font-size: 18px; }
+
+/* ---------- Jumelage ---------- */
+
+.pairing-form { align-items: end; }
+.pairing-form .field { margin: 0; }
+.pairing-card { display: grid; gap: 10px; padding: 14px; margin-bottom: 10px; }
+.pairing-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; word-break: break-all; resize: vertical; }
+.pairing-check { font-size: 30px; font-weight: 800; letter-spacing: .12em; font-variant-numeric: tabular-nums; text-align: center; padding: 4px 0; }
+.pairing-peer { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+.pairing-peer .big-emoji { font-size: 26px; }
+.pairing-peer .grow { display: grid; gap: 2px; }
+.pairing-peer .muted { font-size: 13px; }
+.pairing-peer svg { color: var(--muted); flex-shrink: 0; }
+.pairing-rules { display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.section-subtitle { font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.pairing-quiet { gap: 8px; }
+.pairing-meta { font-size: 12.5px; margin: 0; }
+.pairing-meta code { font-size: 12px; }

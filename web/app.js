@@ -2502,6 +2502,216 @@ function PaperCard({ paper }) {
   )}</p>`}`;
 }
 
+// ============================================================================
+// Jumelage (administrateur) : imprimer sur le Printr d'un proche, et le laisser imprimer ici
+// ============================================================================
+
+const shortDate = (iso) => new Date(iso).toLocaleString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const shortTime = (iso) => new Date(iso).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
+
+// « il y a 3 min », « il y a 2 h », sinon la date.
+function seenLabel(iso) {
+  if (!iso) return T('Pas encore de nouvelles', 'No news yet');
+  const minutes = Math.round((Date.now() - new Date(iso)) / 6e4);
+  if (minutes < 2) return T('Vu à l’instant', 'Seen just now');
+  if (minutes < 60) return T(`Vu il y a ${minutes} min`, `Seen ${minutes} min ago`);
+  if (minutes < 24 * 60) return T(`Vu il y a ${Math.round(minutes / 60)} h`, `Seen ${Math.round(minutes / 60)} h ago`);
+  return T(`Vu le ${shortDate(iso)}`, `Seen on ${shortDate(iso)}`);
+}
+
+// L'invitation, imprimée : à glisser dans une enveloppe. Le code tient dans le QR et en clair.
+const invitationTicket = (name, code, expires) => ({
+  cut: true,
+  blocks: [
+    { type: 'title', text: T('Invitation Printr', 'Printr invitation') },
+    { type: 'text', text: T(
+      `${name} t’invite à jumeler vos Printr. Dans Printr : Mon compte → Jumelage → Rejoindre un Printr, puis scanne ou recopie ce code avant le ${shortDate(expires)}.`,
+      `${name} invites you to pair your Printrs. In Printr: My account → Pairing → Join a Printr, then scan or type this code before ${shortDate(expires)}.`,
+    ) },
+    { type: 'qr', data: code, size: 4 },
+    { type: 'text', text: code },
+  ],
+});
+
+function InvitationCard({ invitation, name, onCancel }) {
+  const area = useRef(null);
+  const copy = async () => {
+    if (await copyText(invitation.code, area.current)) toast(T('Code copié', 'Code copied'), 'ok', '📋');
+  };
+  const print = async () => {
+    try {
+      printedToast(await api('POST', '/api/print', { ticket: invitationTicket(name, invitation.code, invitation.expires), label: T('Invitation de jumelage', 'Pairing invitation') }));
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  return html`<div class="card pairing-card">
+    <div class="muted">${T(
+      `Envoie ce code à la personne à inviter (SMS, mail, ou imprimé). Il sert une fois, jusqu’au ${shortDate(invitation.expires)}.`,
+      `Send this code to the person you invite (text, email, or printed). It works once, until ${shortDate(invitation.expires)}.`,
+    )}</div>
+    <textarea ref=${area} class="input pairing-code" readonly rows="4" onFocus=${(e) => e.target.select()}>${invitation.code}</textarea>
+    <div class="row wrap">
+      <button class="btn secondary small" onClick=${copy}>${T('Copier', 'Copy')}</button>
+      <button class="btn secondary small" onClick=${print}>${T('Imprimer l’invitation', 'Print the invitation')}</button>
+      <span class="grow"></span>
+      <button class="btn ghost small danger" onClick=${onCancel}>${T('Annuler', 'Cancel')}</button>
+    </div>
+  </div>`;
+}
+
+// Règles et comptes d'un pair. Chaque changement est enregistré aussitôt.
+function PeerCard({ peer, users, run, onUnpair }) {
+  const [open, setOpen] = useState(false);
+  const rules = peer.rules || {};
+  const quiet = !!(rules.quiet_from && rules.quiet_to);
+  const setRules = (patch) => run(() => api('PUT', `/api/pairing/peers/${peer.id}`, { rules: { ...rules, ...patch } }));
+  const setSenders = (senders) => run(() => api('PUT', `/api/pairing/peers/${peer.id}`, { senders }));
+  const printer = peer.caps?.printer && printerState(peer.caps.printer);
+  return html`<div class="card pairing-card">
+    <button type="button" class="pairing-peer" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      <span class="big-emoji" aria-hidden="true">🏠</span>
+      <span class="grow"><strong>${peer.name}</strong>
+        <span class="muted">${seenLabel(peer.last_seen)}${printer ? ` · ${printer.emoji} ${printer.label()}` : ''}</span></span>
+      ${rules.paused && html`<span class="chip warn">${T('En pause', 'Paused')}</span>`}
+      ${peer.pending > 0 && html`<span class="chip accent">${T(`${peer.pending} en route`, `${peer.pending} on the way`)}</span>`}
+      <${Icon} name="sliders" size=${18} />
+    </button>
+    ${open && html`<div class="pairing-rules">
+      <div class="section-subtitle">${T('Ses tickets, ici', 'Their tickets, here')}</div>
+      <${Switch} label=${T('Accepter ses tickets', 'Accept their tickets')} checked=${!rules.paused}
+        help=${T('Sinon, ses tickets sont refusés, et on le lui dit.', 'Otherwise their tickets are refused, and they are told.')}
+        onChange=${(on) => setRules({ paused: !on })} />
+      <${Switch} label=${T('Valider chaque ticket', 'Approve each ticket')} checked=${!!rules.approval}
+        help=${T('Ses tickets attendent ici qu’un administrateur les imprime.', 'Their tickets wait here until an administrator prints them.')}
+        onChange=${(on) => setRules({ approval: on })} />
+      <${Switch} label=${T('Heures calmes', 'Quiet hours')} checked=${quiet}
+        help=${T('Les tickets arrivés pendant ces heures sortent à la fin.', 'Tickets that arrive during these hours come out when they end.')}
+        onChange=${(on) => setRules(on ? { quiet_from: '21:00', quiet_to: '08:00' } : { quiet_from: null, quiet_to: null })} />
+      ${quiet && html`<div class="row wrap pairing-quiet">
+        <span>${T('De', 'From')}</span><${TimePicker} value=${rules.quiet_from} onChange=${(v) => setRules({ quiet_from: v })} />
+        <span>${T('à', 'to')}</span><${TimePicker} value=${rules.quiet_to} onChange=${(v) => setRules({ quiet_to: v })} />
+      </div>`}
+      <${Field} label=${T('Tickets par heure, au plus', 'Tickets per hour, at most')}
+        help=${T('Vide : la même limite que pour les comptes d’ici. 0 : sans limite.', 'Empty: the same limit as for the accounts here. 0: no limit.')}>
+        <input class="input" type="number" min="0" max="1000" inputmode="numeric" value=${rules.per_hour ?? ''}
+          onChange=${(e) => setRules({ per_hour: e.target.value === '' ? null : Number(e.target.value) })} />
+      </${Field}>
+
+      <div class="section-subtitle">${T('Qui, ici, peut lui envoyer des tickets', 'Who here can send them tickets')}</div>
+      <${Segmented} value=${peer.senders ? 'some' : 'all'} onChange=${(v) => setSenders(v === 'all' ? null : users.map((u) => u.id))}
+        options=${[['all', T('Toute la famille', 'The whole family')], ['some', T('Certains comptes', 'Some accounts')]]} />
+      ${peer.senders && html`<div style="margin-top:10px"><${Multi} value=${peer.senders} onChange=${setSenders}
+        options=${users.map((u) => [u.id, u.name])} /></div>`}
+
+      <p class="muted pairing-meta">${T('Papier', 'Paper')} ${peer.caps?.paper_dots === 576 ? '80 mm' : '58 mm'}${' · '}${(peer.caps?.lang || 'fr').toUpperCase()}${' · '}${T('jumelé le', 'paired on')} ${shortDate(peer.paired_at)}
+        <br/>${T('Empreinte', 'Fingerprint')} <code>${peer.fingerprint}</code></p>
+      <button class="btn danger small" onClick=${onUnpair}>${T('Mettre fin au jumelage', 'Unpair')}</button>
+    </div>`}
+  </div>`;
+}
+
+function PairingSheet({ users, onClose }) {
+  const [state, setState] = useState(null);
+  const [name, setName] = useState(null);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+  const load = () => api('GET', '/api/pairing').then(setState).catch((e) => toast(e.message, 'error'));
+  // Relu toutes les 3 s : une demande ou une acceptation arrive de l'autre côté pendant qu'on regarde.
+  useEffect(() => {
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 3000);
+    return () => clearInterval(timer);
+  }, []);
+  const run = async (fn, done) => {
+    setBusy(true);
+    try { const r = await fn(); if (done) done(r); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); load(); }
+  };
+  if (!state) return html`<${Sheet} title=${T('Jumelage', 'Pairing')} onClose=${onClose}><div class="boot"><${Spinner} /></div></${Sheet}>`;
+
+  const myName = name ?? state.name;
+  const saveName = (e) => { e.preventDefault(); run(() => api('PUT', '/api/pairing/name', { name: myName }), () => { setName(null); toast(T('Nom enregistré', 'Name saved'), 'ok', '🏷️'); }); };
+  const invite = () => run(() => api('POST', '/api/pairing/invitations'));
+  const join = (e) => { e.preventDefault(); run(() => api('POST', '/api/pairing/join', { code }), () => setCode('')); };
+  const unpair = (peer) => setConfirm({
+    title: T(`Mettre fin au jumelage avec ${peer.name} ?`, `Unpair from ${peer.name}?`),
+    message: T(
+      `Plus aucun ticket ne passera entre vous. ${peer.name} en sera prévenu. Pour vous jumeler de nouveau, il faudra une nouvelle invitation.`,
+      `No ticket will go between you any more. ${peer.name} will be told. Pairing again will need a new invitation.`,
+    ),
+    action: T('Mettre fin', 'Unpair'), danger: true,
+    onConfirm: async () => { await api('DELETE', `/api/pairing/peers/${peer.id}`); load(); },
+  });
+
+  return html`<${Sheet} title=${T('Jumelage', 'Pairing')} onClose=${onClose}>
+    <p class="muted" style="margin-top:0">${T(
+      'Jumelle ce Printr avec celui d’un proche : chacun peut alors imprimer chez l’autre, selon les règles que l’autre a choisies. Les tickets passent chiffrés par un serveur ntfy.',
+      'Pair this Printr with a relative’s: each can then print at the other’s, within the rules the other has chosen. Tickets travel encrypted through an ntfy server.',
+    )}</p>
+    ${!state.enabled && html`<div class="card pairing-card"><strong>${T('Le jumelage est désactivé', 'Pairing is off')}</strong>
+      <span class="muted">${T('Réglage PRINTR_PAIRING=off : rien n’est envoyé ni reçu.', 'Setting PRINTR_PAIRING=off: nothing is sent or received.')}</span></div>`}
+
+    <form class="family-add pairing-form" onSubmit=${saveName}>
+      <${Field} label=${T('Nom de ce Printr, montré à tes proches', 'This Printr’s name, shown to your relatives')}>
+        <input class="input" placeholder=${T('Maison, Chez Mamie…', 'Home, Grandma’s…')} maxlength="40" value=${myName}
+          onInput=${(e) => setName(e.target.value)} />
+      </${Field}>
+      <button class="btn secondary" disabled=${busy || !myName.trim() || myName === state.name}>${T('Enregistrer', 'Save')}</button>
+    </form>
+
+    ${state.requests.length > 0 && html`<div class="section-title">${T('Demandes', 'Requests')}</div>
+      ${state.requests.map((r) => html`<div class="card pairing-card" key=${r.invitation + r.fingerprint}>
+        <strong>${T(`« ${r.name} » demande à se jumeler`, `“${r.name}” asks to pair`)}</strong>
+        <div class="pairing-check">${r.check}</div>
+        <span class="muted">${T(
+          'Vérifie avec la personne en face qu’elle voit le même code : sinon, quelqu’un d’autre a utilisé ton invitation, et il faut refuser.',
+          'Check with the other person that they see the same code: otherwise someone else used your invitation, and you should reject it.',
+        )}</span>
+        ${r.already_paired && html`<span class="chip warn">${T('Déjà jumelé : accepter remplace le jumelage actuel', 'Already paired: accepting replaces the current pairing')}</span>`}
+        <div class="row">
+          <button class="btn secondary" disabled=${busy} onClick=${() => run(() => api('DELETE', `/api/pairing/requests/${r.invitation}/${r.fingerprint}`))}>${T('Refuser', 'Reject')}</button>
+          <button class="btn primary grow" disabled=${busy} onClick=${() => run(() => api('POST', `/api/pairing/requests/${r.invitation}/${r.fingerprint}/accept`),
+            (x) => toast(T(`Jumelé avec ${x.name}`, `Paired with ${x.name}`), 'ok', '🤝'))}>${T('Accepter', 'Accept')}</button>
+        </div>
+      </div>`)}`}
+
+    ${state.inbox.length > 0 && html`<div class="section-title">${T('Tickets reçus en attente', 'Received tickets waiting')}</div>
+      <div class="card family">${state.inbox.map((h) => html`<div class="family-row" key=${h.id}>
+        <span class="big-emoji" aria-hidden="true">${h.approval ? '✋' : '🌙'}</span>
+        <span class="grow"><strong>${h.label}</strong><br/><span class="muted">${T(`de ${h.from} (${h.name})`, `from ${h.from} (${h.name})`)}${' · '}${h.approval ? T('à valider', 'to approve') : T(`heures calmes, sortira à ${shortTime(h.until)}`, `quiet hours, will print at ${shortTime(h.until)}`)}</span></span>
+        <button class="btn secondary small" disabled=${busy} onClick=${() => run(() => api('DELETE', `/api/pairing/inbox/${h.id}`))}>${T('Rejeter', 'Reject')}</button>
+        <button class="btn primary small" disabled=${busy} onClick=${() => run(() => api('POST', `/api/pairing/inbox/${h.id}/approve`))}>${h.approval ? T('Imprimer', 'Print') : T('Imprimer maintenant', 'Print now')}</button>
+      </div>`)}</div>`}
+
+    ${state.peers.length > 0 && html`<div class="section-title">${T('Printr jumelés', 'Paired Printrs')}</div>
+      ${state.peers.map((p) => html`<${PeerCard} key=${p.id} peer=${p} users=${users} run=${run} onUnpair=${() => unpair(p)} />`)}`}
+
+    ${state.enabled && html`<div class="section-title">${T('Inviter un Printr', 'Invite a Printr')}</div>
+      ${state.invitations.map((i) => html`<${InvitationCard} key=${i.id} invitation=${i} name=${state.name}
+        onCancel=${() => run(() => api('DELETE', `/api/pairing/invitations/${i.id}`))} />`)}
+      ${state.invitations.length === 0 && html`<button class="btn secondary" disabled=${busy || !state.name} onClick=${invite}>
+        <${Icon} name="plus" size=${16} /> ${T('Créer une invitation', 'Create an invitation')}</button>
+        ${!state.name && html`<p class="muted">${T('Donne d’abord un nom à ce Printr.', 'First give this Printr a name.')}</p>`}`}
+
+      <div class="section-title">${T('Rejoindre un Printr', 'Join a Printr')}</div>
+      ${state.joining.map((j) => html`<div class="card pairing-card" key=${j.topic}>
+        <strong>${T('En attente de l’acceptation de l’autre côté', 'Waiting for the other side to accept')}</strong>
+        <div class="pairing-check">${j.check}</div>
+        <span class="muted">${T(
+          'La personne qui t’a invité doit voir ce même code avant d’accepter.',
+          'The person who invited you should see this same code before accepting.',
+        )}</span>
+        <div class="row"><span class="grow"></span>
+          <button class="btn ghost small danger" disabled=${busy} onClick=${() => run(() => api('DELETE', `/api/pairing/joining/${j.topic}`))}>${T('Annuler', 'Cancel')}</button></div>
+      </div>`)}
+      <form class="family-add pairing-form" onSubmit=${join}>
+        <textarea class="input pairing-code" rows="3" placeholder="PRINTR1:…" value=${code} onInput=${(e) => setCode(e.target.value)}></textarea>
+        <button class="btn secondary" disabled=${busy || !code.trim() || !state.name}>${T('Utiliser l’invitation', 'Use the invitation')}</button>
+      </form>
+      <p class="muted pairing-meta">${T('Empreinte de ce Printr', 'This Printr’s fingerprint')} <code>${state.fingerprint}</code> · ${state.server}</p>`}
+    ${confirm && html`<${Confirm} ...${confirm} onClose=${() => setConfirm(null)} />`}
+  </${Sheet}>`;
+}
+
 function AccountSheet({ me, users, version, update, paper, reloadUsers, onLogout, onClose }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -2510,6 +2720,7 @@ function AccountSheet({ me, users, version, update, paper, reloadUsers, onLogout
   const [confirm, setConfirm] = useState(null);
   const [picking, setPicking] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
   const run = async (fn) => { setBusy(true); try { await fn(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
   const add = (e) => { e.preventDefault(); run(async () => {
     const { user } = await api('POST', '/api/users', { name, password });
@@ -2570,6 +2781,12 @@ function AccountSheet({ me, users, version, update, paper, reloadUsers, onLogout
           <span class="muted">${T('Imprimante, langue, ville, Claude, Home Assistant…', 'Printer, language, city, Claude, Home Assistant…')}</span></span>
         <${Icon} name="sliders" size=${18} /></button>`}
 
+    ${me.admin && html`<button type="button" class="setting-card" onClick=${() => setPairingOpen(true)}>
+        <span class="big-emoji" aria-hidden="true">🤝</span>
+        <span class="grow"><strong>${T('Jumelage', 'Pairing')}</strong>
+          <span class="muted">${T('Imprimer chez un proche, et le laisser imprimer ici', 'Print at a relative’s, and let them print here')}</span></span>
+        <${Icon} name="sliders" size=${18} /></button>`}
+
     ${me.admin && html`<div class="setting-card paper-card backup-card">
         <span class="big-emoji" aria-hidden="true">📦</span>
         <span class="grow"><strong>${T('Sauvegarde', 'Backup')}</strong>
@@ -2600,6 +2817,7 @@ function AccountSheet({ me, users, version, update, paper, reloadUsers, onLogout
     ${confirm && html`<${Confirm} ...${confirm} onClose=${() => setConfirm(null)} />`}
     ${picking && html`<${HiddenBlocksSheet} onClose=${() => setPicking(false)} />`}
     ${settingsOpen && html`<${SettingsSheet} onClose=${() => setSettingsOpen(false)} />`}
+    ${pairingOpen && html`<${PairingSheet} users=${users} onClose=${() => setPairingOpen(false)} />`}
   </${Sheet}>`;
 }
 
