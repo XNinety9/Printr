@@ -147,6 +147,9 @@ pub struct Exchange {
     pub until: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<messages::Reason>,
+    /// Réponse à un ticket échangé avec ce pair : son libellé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
 }
 
 /// Le jumelage, tel qu'enregistré dans les données (`Data::pairing`).

@@ -289,16 +289,29 @@ pub fn send_ticket(
     let errors: Vec<String> =
         reports.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{} : {e}", r.label))).collect();
     let message = new_id();
+    // Une planification part au nom de son auteur : « planification » ne dirait rien à l'autre.
+    let from = match user_id {
+        Some(id) if by == "planification" => app.lock_store().user(id).map(|u| u.name.clone()),
+        _ => None,
+    }
+    .unwrap_or_else(|| by.to_owned());
     let payload = Payload::Ticket {
         id: message.clone(),
         sent: Utc::now(),
-        from: by.to_owned(),
+        from,
         label: label.to_owned(),
         doc: wire,
-        reply_to,
+        reply_to: reply_to.clone(),
     };
     let preview = layout.apply(|| crate::store::save_preview(&doc.to_json()));
     let mut store = app.lock_store();
+    // Une réponse : le libellé du ticket reçu de ce pair, pour l'historique.
+    let reply_label = reply_to.as_ref().and_then(|m| {
+        store.data.history.iter().rev().find_map(|e| {
+            let x = e.pairing.as_ref()?;
+            (!x.sent && x.peer == peer_id && &x.message == m).then(|| e.label.clone())
+        })
+    });
     // Le pair a pu être révoqué pendant la construction.
     let peer = store.data.pairing.peers.iter().find(|p| p.id == peer_id).cloned().context("instance révoquée")?;
     send(&mut store, &peer, &payload, Kind::Ticket)?;
@@ -321,6 +334,7 @@ pub fn send_ticket(
             status: None,
             until: None,
             reason: None,
+            reply_to: reply_label,
         }),
     });
     store.save()?;

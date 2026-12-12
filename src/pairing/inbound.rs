@@ -32,6 +32,9 @@ pub struct Held {
     /// Attend la validation d'un administrateur.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub approval: bool,
+    /// Réponse à l'un de nos tickets : son libellé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
 }
 
 enum Target {
@@ -159,8 +162,10 @@ fn on_envelope(app: &App, peer_id: &str, text: &str) -> Result<()> {
             eprintln!("{}", tr!("jumelage : message « {kind} » inconnu", "pairing: unknown \"{kind}\" message"));
             outbound::send(&mut store, &peer, &Payload::refused(&id, Reason::Unsupported), Kind::Once)?;
         }
-        (Parsed::Known(Payload::Ticket { id, from, label, doc, .. }), Freshness::New) => {
-            return on_ticket(app, store, peer, id, from, label, doc);
+        (Parsed::Known(Payload::Ticket { id, from, label, doc, reply_to, .. }), Freshness::New) => {
+            // Une réponse à l'un de nos tickets : l'historique dira lequel.
+            let reply_to = reply_to.and_then(|m| outbound::sent_entry(&mut store, &peer.id, &m).map(|e| e.label.clone()));
+            return on_ticket(app, store, peer, id, from, label, doc, reply_to);
         }
         (Parsed::Known(Payload::Ack { ticket, status, at, until, reason, .. }), Freshness::New) => {
             on_ack(&mut store, &peer, &ticket, status, at, until, reason);
@@ -234,6 +239,7 @@ fn last_hour(store: &Store, peer: &str, now: DateTime<Utc>) -> usize {
     printed + store.data.pairing.inbox.iter().filter(|h| h.peer == peer && h.received > since).count()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_ticket(
     app: &App,
     mut store: std::sync::MutexGuard<'_, Store>,
@@ -242,6 +248,7 @@ fn on_ticket(
     from: String,
     label: String,
     wire: serde_json::Value,
+    reply_to: Option<String>,
 ) -> Result<()> {
     let now = Utc::now();
     let from = super::clean_name(&from).unwrap_or_else(|| "?".to_owned());
@@ -291,6 +298,7 @@ fn on_ticket(
             received: now,
             until: until.filter(|_| !peer.rules.approval),
             approval: peer.rules.approval,
+            reply_to,
         });
         let reply = if peer.rules.approval {
             ack(&id, Status::AwaitingApproval, None, None, None)
@@ -305,11 +313,19 @@ fn on_ticket(
     }
     store.save()?;
     drop(store);
-    print_received(app, &peer, &id, &from, &label, doc)
+    print_received(app, &peer, &id, &from, &label, doc, reply_to)
 }
 
 /// Imprime un ticket reçu, note son état dans l'historique et le dit à l'expéditeur.
-fn print_received(app: &App, peer: &Peer, id: &str, from: &str, label: &str, doc: Doc) -> Result<()> {
+fn print_received(
+    app: &App,
+    peer: &Peer,
+    id: &str,
+    from: &str,
+    label: &str,
+    doc: Doc,
+    reply_to: Option<String>,
+) -> Result<()> {
     let by = format!("{from} ({})", peer.name);
     let printed = app.print_built(Built {
         doc,
@@ -327,6 +343,7 @@ fn print_received(app: &App, peer: &Peer, id: &str, from: &str, label: &str, doc
             status: None,
             until: None,
             reason: None,
+            reply_to,
         }),
     });
     let now = Utc::now();
@@ -431,7 +448,7 @@ pub fn release(app: &App, ticket: &str) -> Result<()> {
     let peer = peer.context(tr!("instance jumelée inconnue", "unknown paired instance"))?;
     let wire: serde_json::Value = serde_json::from_str(&wire.context("ticket perdu")?)?;
     let doc = Doc::from_wire(&wire, crate::raster::paper_dots())?;
-    print_received(app, &peer, &held.id, &held.from, &held.label, doc)
+    print_received(app, &peer, &held.id, &held.from, &held.label, doc, held.reply_to)
 }
 
 /// Refuse un ticket qui attendait la validation d'un administrateur.

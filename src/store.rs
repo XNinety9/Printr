@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
@@ -162,6 +162,9 @@ pub struct Schedule {
     pub enabled: bool,
     #[serde(default)]
     pub last_run: Option<DateTime<Utc>>,
+    /// Instance jumelée qui reçoit le ticket (empreinte) ; l'heure est alors celle de chez elle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 fn enabled() -> bool {
@@ -581,7 +584,8 @@ fn hash(password: &str) -> Result<String> {
 impl Schedule {
     /// Prochaine échéance passée non encore exécutée, à moins de `grace` minutes.
     /// Renvoie l'heure d'échéance si la planification doit partir maintenant.
-    pub fn due(&self, now: DateTime<Local>, grace: Duration) -> Option<DateTime<Utc>> {
+    /// L'échéance en cours, si elle tombe maintenant (`now` porte le fuseau de la planification).
+    pub fn due<Tz: chrono::TimeZone>(&self, now: DateTime<Tz>, grace: Duration) -> Option<DateTime<Utc>> {
         if !self.enabled {
             return None;
         }
@@ -592,7 +596,7 @@ impl Schedule {
         if !self.days.contains(&weekday) {
             return None;
         }
-        let due = today.and_time(time).and_local_timezone(Local).single()?.with_timezone(&Utc);
+        let due = today.and_time(time).and_local_timezone(now.timezone()).single()?.with_timezone(&Utc);
         let now = now.with_timezone(&Utc);
         let pending = self.last_run.is_none_or(|last| last < due);
         (now >= due && now - due <= grace && pending).then_some(due)
@@ -602,7 +606,7 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{Local, TimeZone};
 
     fn temp_store(name: &str) -> Store {
         let dir = std::env::temp_dir().join(format!("printr-store-{name}-{}", std::process::id()));
@@ -633,7 +637,7 @@ mod tests {
     fn schedule_fires_once_within_grace() {
         // Mercredi 7 octobre 2026.
         let at = |h, m| Local.with_ymd_and_hms(2026, 10, 7, h, m, 0).unwrap();
-        let mut s = Schedule { id: "s".into(), days: vec![3], time: "08:00".into(), enabled: true, last_run: None };
+        let mut s = Schedule { id: "s".into(), days: vec![3], time: "08:00".into(), enabled: true, last_run: None, peer: None };
         let grace = Duration::minutes(15);
         assert!(s.due(at(7, 59), grace).is_none());
         assert!(s.due(at(8, 5), grace).is_some());

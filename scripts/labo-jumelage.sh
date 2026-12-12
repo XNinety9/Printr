@@ -2,7 +2,7 @@
 # Laboratoire du jumelage, entièrement en local : deux instances, un ntfy local, aucune imprimante.
 #
 #   scripts/labo-jumelage.sh           les scénarios s'enchaînent et sont vérifiés
-#   scripts/labo-jumelage.sh --garder  laisse tourner les deux instances à la fin, pour l'appli
+#   scripts/labo-jumelage.sh --garder  laisse tourner les deux instances, encore jumelées, pour l'appli
 #
 # « Maison » (http://127.0.0.1:8320, papier 512 points, en français) et « Chez Sophie »
 # (http://127.0.0.1:8321, papier 576 points, en anglais) se jumellent par ntfy, puis :
@@ -13,7 +13,10 @@
 #   5. heures calmes              → attend chez Sophie, imprimé quand elles finissent
 #   6. Sophie éteinte             → le ticket est renvoyé, et sort à son retour
 #   7. Maison mise en pause       → refusé, et l'historique de Maison le dit
-#   8. fin du jumelage            → les deux côtés l'oublient
+#   8. aperçu pour Sophie         → à la largeur de son papier
+#   9. réponse par un petit mot   → les deux historiques disent à quel ticket elle répond
+#  10. planification vers Sophie  → construite à l'heure, imprimée chez elle
+#  11. fin du jumelage            → les deux côtés l'oublient
 # Les délais de renvoi passent des minutes aux secondes (PRINTR_PAIRING_LAB=1). Rien n'est
 # imprimé : les tickets vont dans des fichiers. Aucun appel à Claude.
 set -euo pipefail
@@ -212,12 +215,47 @@ ERR=$(api maison GET /api/history | json "next(e['errors'][0] for e in d if e.ge
 ok "refusé : « $ERR »"
 api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{}}' >/dev/null
 
-step "8. Fin du jumelage"
-api maison DELETE "/api/pairing/peers/$SOPHIE" | json "d['ok']" >/dev/null || fail "révocation"
-unpaired() { [ "$(api sophie GET /api/pairing | json "len(d['peers'])")" = 0 ]; }
-wait_for "Sophie n'apprend pas la fin du jumelage" 30 unpaired
-[ "$(api maison GET /api/pairing | json "len(d['peers'])")" = 0 ] || fail "Maison n'a pas oublié Sophie"
-ok "oublié des deux côtés"
+step "8. Aperçu pour Sophie"
+TICKET='{"blocks":[{"type":"text","text":"apercu"}]}'
+api maison POST /api/preview "{\"ticket\":$TICKET}" | json "d['paper_dots']" | grep -qx 512 || fail "aperçu d'ici"
+DOTS=$(api maison POST /api/preview "{\"ticket\":$TICKET,\"peer\":\"$SOPHIE\"}" | json "d['paper_dots']")
+[ "$DOTS" = 576 ] || fail "aperçu pour Sophie : $DOTS points"
+ok "512 points ici, 576 pour Sophie"
+
+step "9. Réponse par un petit mot"
+COUCOU=$(api sophie GET /api/history | json "next(e['pairing']['message'] for e in d if e.get('pairing') and not e['pairing']['sent'] and e['label']=='Coucou')") \
+  || fail "Sophie ne retrouve pas le ticket « Coucou »"
+api sophie POST "/api/pairing/peers/$MAISON/print" \
+  "{\"label\":\"Merci\",\"reply_to\":\"$COUCOU\",\"ticket\":{\"blocks\":[{\"type\":\"text\",\"text\":\"merci-pour-le-coucou\"}]}}" \
+  | json "d['ok']" >/dev/null || fail "réponse de Sophie"
+wait_for "la réponse ne sort pas chez Maison" 30 paper_has maison "merci-pour-le-coucou"
+REPLY=$(api maison GET /api/history | json "next(e['pairing'].get('reply_to') for e in d if e['label']=='Merci')")
+[ "$REPLY" = Coucou ] || fail "Maison ne sait pas à quoi elle répond : « $REPLY »"
+REPLY=$(api sophie GET /api/history | json "next(e['pairing'].get('reply_to') for e in d if e['label']=='Merci')")
+[ "$REPLY" = Coucou ] || fail "Sophie ne sait pas à quoi elle a répondu : « $REPLY »"
+ok "imprimée chez Maison, « en réponse à Coucou » des deux côtés"
+
+step "10. Planification vers Sophie"
+api maison POST /api/presets "{\"name\":\"Bonjour planifié\",\"ticket\":{\"blocks\":[{\"type\":\"text\",\"text\":\"ticket-planifie\"}]},\"schedules\":[{\"days\":[$(date +%u)],\"time\":\"$(date +%H:%M)\",\"peer\":\"$SOPHIE\"}]}" \
+  | json "d['id']" >/dev/null || fail "planification"
+ok "planifié à $(date +%H:%M) vers Sophie"
+wait_for "le ticket planifié ne sort pas chez Sophie" 60 paper_has sophie "ticket-planifie"
+paper_has maison "ticket-planifie" && fail "imprimé aussi chez Maison"
+wait_for "Maison ne le voit pas imprimé" 30 sent_status_is printed
+BY=$(api sophie GET /api/history | json "next(e['by'] for e in d if e['label']=='Bonjour planifié')")
+[ "$BY" = "Pierre (Maison)" ] || fail "historique de Sophie : « $BY »"
+ok "imprimé chez Sophie, au nom de « $BY », et Maison le voit"
+
+if [ $KEEP = 1 ]; then
+  printf '\n%s▸ 11. Fin du jumelage%s %s(sautée : les deux instances restent jumelées pour l’appli)%s\n' "$B$ORANGE" "$R" "$D" "$R"
+else
+  step "11. Fin du jumelage"
+  api maison DELETE "/api/pairing/peers/$SOPHIE" | json "d['ok']" >/dev/null || fail "révocation"
+  unpaired() { [ "$(api sophie GET /api/pairing | json "len(d['peers'])")" = 0 ]; }
+  wait_for "Sophie n'apprend pas la fin du jumelage" 30 unpaired
+  [ "$(api maison GET /api/pairing | json "len(d['peers'])")" = 0 ] || fail "Maison n'a pas oublié Sophie"
+  ok "oublié des deux côtés"
+fi
 
 printf '\n%s✓ Tous les scénarios sont passés.%s\n' "$B$GREEN" "$R"
 if [ $KEEP = 1 ]; then

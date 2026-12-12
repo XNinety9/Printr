@@ -89,13 +89,14 @@ pub fn peers_for(app: &App, user_id: Option<&str>) -> Value {
                 "id": p.id,
                 "name": p.name,
                 "paper_dots": p.caps.paper_dots,
+                "timezone": p.caps.timezone,
                 "printer": p.caps.printer,
                 "last_seen": p.last_seen,
                 "quiet": rules::quiet_until(&p.rules, &chrono::Local::now()).is_some(),
             })
         })
         .collect();
-    json!({ "enabled": service::enabled(), "peers": peers })
+    json!({ "enabled": service::enabled(), "name": store.data.pairing.name, "peers": peers })
 }
 
 pub fn set_name(app: &App, name: &str) -> Result<()> {

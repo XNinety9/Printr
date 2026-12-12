@@ -837,3 +837,11 @@ textarea.input.code { font-family: var(--mono); font-size: 13px; line-height: 1.
 .pairing-quiet { gap: 8px; }
 .pairing-meta { font-size: 12.5px; margin: 0; }
 .pairing-meta code { font-size: 12px; }
+.target-picker { display: grid; gap: 8px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.message .target-picker { border: 0; margin-bottom: 14px; }
+.target-picker .label { font-weight: 700; }
+.target-picker .help { font-size: 12.5px; }
+.reply-banner { padding: 10px 14px; margin-bottom: 14px; font-weight: 700; }
+.schedule-target { margin-top: 8px; gap: 8px; }
+.schedule-target select { width: auto; min-width: 0; padding-top: 6px; padding-bottom: 6px; }
+.schedule-target .help { font-size: 12.5px; }

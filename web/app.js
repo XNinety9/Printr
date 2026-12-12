@@ -1303,21 +1303,63 @@ function PaperMeta({ preview }) {
 }
 
 // Calcule l'aperçu d'un ticket, en différé pendant la saisie.
-function usePreview(ticket) {
-  const key = JSON.stringify(ticket);
+function usePreview(ticket, peer = null) {
+  const key = JSON.stringify({ ticket, peer });
   const debounced = useDebounced(key, 450);
   const [state, setState] = useState({ preview: null, loading: false });
   useEffect(() => {
     let alive = true;
-    const t = JSON.parse(debounced);
+    const { ticket: t, peer: p } = JSON.parse(debounced);
     if (!t.blocks.length) { setState({ preview: null, loading: false }); return; }
     setState((s) => ({ ...s, loading: true }));
-    api('POST', '/api/preview', { ticket: t })
+    api('POST', '/api/preview', { ticket: t, peer: p || undefined })
       .then((preview) => alive && setState({ preview, loading: false }))
       .catch((e) => alive && setState((s) => ({ preview: s.preview, loading: false, error: e.message })));
     return () => { alive = false; };
   }, [debounced]);
   return { ...state, loading: state.loading || key !== debounced };
+}
+
+// ============================================================================
+// Imprimer chez un proche (jumelage)
+// ============================================================================
+
+// Les instances jumelées à qui ce compte peut envoyer des tickets, et le nom de celle-ci.
+function usePeers() {
+  const [state, setState] = useState({ peers: [], here: '' });
+  useEffect(() => {
+    api('GET', '/api/pairing/peers')
+      .then((r) => setState({ peers: r.enabled ? r.peers : [], here: r.name }))
+      .catch(() => {});
+  }, []);
+  return state;
+}
+
+// « Imprimer sur : Maison / Chez Sophie », seulement s'il y a des pairs. Prévient quand le ticket
+// attendra de l'autre côté.
+function TargetPicker({ peers, here, value, onChange }) {
+  if (!peers.length) return null;
+  const peer = peers.find((p) => p.id === value);
+  const printer = peer?.printer && peer.printer !== 'ready' ? printerState(peer.printer) : null;
+  return html`<div class="target-picker">
+    <span class="label">${T('Imprimer sur', 'Print on')}</span>
+    <${Segmented} value=${value || ''} onChange=${(v) => onChange(v || null)}
+      options=${[['', here || T('Ici', 'Here')], ...peers.map((p) => [p.id, p.name])]} />
+    ${peer && html`<span class="help muted">${seenLabel(peer.last_seen)}
+      ${printer ? html`<br/>${printer.emoji} ${T(`${peer.name} : ${printer.label().toLowerCase()}, le ticket attendra.`, `${peer.name}: ${printer.label().toLowerCase()}, the ticket will wait.`)}` : ''}
+      ${peer.quiet ? html`<br/>🌙 ${T(`${peer.name} : heures calmes, le ticket sortira à leur fin.`, `${peer.name}: quiet hours, the ticket will come out when they end.`)}` : ''}</span>`}
+  </div>`;
+}
+
+// Envoie un ticket à un pair : il part chiffré, et l'historique suit sa livraison.
+async function sendToPeer(peer, ticket, label, replyTo) {
+  const r = await api('POST', `/api/pairing/peers/${peer.id}/print`, { ticket, label, reply_to: replyTo || undefined });
+  if (r.errors?.length) {
+    toast(T(`Envoyé à « ${peer.name} », avec des blocs en erreur : ${r.errors.join(' ; ')}`, `Sent to “${peer.name}”, with blocks in error: ${r.errors.join('; ')}`), 'warn', '📮');
+  } else {
+    toast(T(`Envoyé à « ${peer.name} » : l’historique dira quand il sera imprimé.`, `Sent to “${peer.name}”: the history will say when it is printed.`), 'ok', '📮');
+  }
+  return r;
 }
 
 // ============================================================================
@@ -1875,7 +1917,11 @@ function TimePicker({ value, onChange }) {
   </div>`;
 }
 
+// Fuseau du navigateur, pour dire quand une planification vers un pair suit une autre heure.
+const HERE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 function ScheduleEditor({ schedules, onChange }) {
+  const { peers, here } = usePeers();
   const update = (i, patch) => onChange(schedules.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const toggleDay = (i, d) => {
     const days = schedules[i].days.includes(d) ? schedules[i].days.filter((x) => x !== d) : [...schedules[i].days, d];
@@ -1888,6 +1934,19 @@ function ScheduleEditor({ schedules, onChange }) {
           aria-label=${DAY_NAMES[k]} onClick=${() => toggleDay(i, k + 1)}>${l}</button>`)}</div>
         <${TimePicker} value=${s.time} onChange=${(time) => update(i, { time })} />
       </div>
+      ${(peers.length > 0 || s.peer) && (() => {
+        const peer = peers.find((p) => p.id === s.peer);
+        return html`<div class="row wrap schedule-target">
+          <span class="muted">${T('Imprimer sur', 'Print on')}</span>
+          <select class="input" value=${s.peer || ''} onChange=${(e) => update(i, { peer: e.target.value || null })}>
+            <option value="">${here || T('Ici', 'Here')}</option>
+            ${peers.map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+            ${s.peer && !peer && html`<option value=${s.peer}>${T('Printr jumelé retiré', 'Removed paired Printr')}</option>`}
+          </select>
+          ${peer?.timezone && peer.timezone !== HERE_TZ && html`<span class="help muted">${T(`à l’heure de « ${peer.name} » (${peer.timezone})`, `on “${peer.name}” time (${peer.timezone})`)}</span>`}
+          ${s.peer && !peer && html`<span class="help" style="color:var(--danger)">${T('Ce jumelage n’existe plus : rien ne sera envoyé.', 'This pairing no longer exists: nothing will be sent.')}</span>`}
+        </div>`;
+      })()}
       <div class="row" style="margin-top:8px">
         <div class="quick-days">
           <button type="button" class="btn ghost small" onClick=${() => update(i, { days: [1, 2, 3, 4, 5, 6, 7] })}>${T('Tous les jours', 'Every day')}</button>
@@ -1993,8 +2052,11 @@ function Composer({ initial, onSaved, admin }) {
   const [mobilePreview, setMobilePreview] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { peers, here } = usePeers();
+  const [target, setTarget] = useState(null);
+  const peer = peers.find((p) => p.id === target) || null;
   const ticket = useMemo(() => toTicket(state), [state]);
-  const { preview, loading } = usePreview(ticket);
+  const { preview, loading } = usePreview(ticket, peer?.id);
 
   useEffect(() => setState(initial), [initial]);
   // Brouillon gardé localement tant qu'il n'est pas enregistré.
@@ -2024,7 +2086,9 @@ function Composer({ initial, onSaved, admin }) {
   const print = async () => {
     setPrinting(true);
     try {
-      printedToast(await api('POST', '/api/print', { ticket, label: state.name || T('Ticket composé', 'Composed ticket') }));
+      const label = state.name || T('Ticket composé', 'Composed ticket');
+      if (peer) await sendToPeer(peer, ticket, label);
+      else printedToast(await api('POST', '/api/print', { ticket, label }));
     } catch (e) { toast(e.message, 'error'); } finally { setPrinting(false); }
   };
 
@@ -2073,6 +2137,7 @@ function Composer({ initial, onSaved, admin }) {
           <button class="add-block" onClick=${() => setCatalog({})}><${Icon} name="plus" /> ${T('Ajouter un bloc', 'Add a block')}</button>
         </div>
         <div class="card ticket-settings">
+          <${TargetPicker} peers=${peers} here=${here} value=${target} onChange=${setTarget} />
           <${Switch} label=${T('Couper le papier à la fin', 'Cut the paper at the end')} checked=${state.cut} onChange=${(cut) => setState((s) => ({ ...s, cut }))} />
           <div class="spacing-row"><span class="label">${T('Espace entre les blocs', 'Space between blocks')}</span>
             <${Segmented} options=${[[0, T('Aucun', 'None')], [1, T('1 ligne', '1 line')], [2, T('2 lignes', '2 lines')]]} value=${Number(state.spacing)} onChange=${(spacing) => setState((s) => ({ ...s, spacing }))} /></div>
@@ -2082,7 +2147,7 @@ function Composer({ initial, onSaved, admin }) {
         <div class="actionbar">
           <button class="btn ghost preview-fab" aria-label=${T('Aperçu', 'Preview')} onClick=${() => setMobilePreview(true)}><${Icon} name="eye" /><span class="lbl">${T('Aperçu', 'Preview')}</span></button>
           <button class="btn secondary" aria-label=${state.id ? T('Enregistrer', 'Save') : T('Garder', 'Keep')} disabled=${saving || !state.blocks.length} onClick=${quickSave}>${saving ? html`<${Spinner} />` : html`<${Icon} name="save" />`}<span class="lbl">${state.id ? T('Enregistrer', 'Save') : T('Garder', 'Keep')}</span></button>
-          <button class="btn primary" disabled=${printing || !state.blocks.length} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name="printer" />`} ${T('Imprimer', 'Print')}</button>
+          <button class="btn primary" disabled=${printing || !state.blocks.length} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name=${peer ? 'send' : 'printer'} />`} ${peer ? T('Envoyer', 'Send') : T('Imprimer', 'Print')}</button>
         </div>
       </div>
       <aside class="preview-col"><${Paper} preview=${preview} loading=${loading} /><${PaperMeta} preview=${preview} /></aside>
@@ -2091,7 +2156,7 @@ function Composer({ initial, onSaved, admin }) {
     ${configSheet && html`<${TicketConfigSheet} ticket=${ticket} label=${state.name} onClose=${() => setConfigSheet(false)} />`}
     ${saveSheet && html`<${SaveSheet} state=${state} focusSchedule=${saveSheet.focusSchedule} onSave=${persist} onClose=${() => setSaveSheet(null)} />`}
     ${mobilePreview && html`<${Sheet} title=${T('Aperçu', 'Preview')} onClose=${() => setMobilePreview(false)} footer=${html`
-      <button class="btn primary grow" disabled=${printing} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name="printer" />`} ${T('Imprimer', 'Print')}</button>`}>
+      <button class="btn primary grow" disabled=${printing} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name=${peer ? 'send' : 'printer'} />`} ${peer ? T(`Envoyer → ${peer.name}`, `Send → ${peer.name}`) : T('Imprimer', 'Print')}</button>`}>
       <${Paper} preview=${preview} loading=${loading} /><${PaperMeta} preview=${preview} /></${Sheet}>`}
   </div>`;
 }
@@ -2100,7 +2165,13 @@ function Composer({ initial, onSaved, admin }) {
 // Écran : petit mot
 // ============================================================================
 
-function Message({ me, onSaved }) {
+// `reply` : réponse à un ticket reçu d'un pair ({ peer, message, from, label }), envoyée chez lui.
+function Message({ me, onSaved, reply }) {
+  const { peers, here } = usePeers();
+  const [target, setTarget] = useState(reply?.peer || null);
+  useEffect(() => setTarget(reply?.peer || null), [reply]);
+  const peer = peers.find((p) => p.id === target) || null;
+  const replyTo = reply && peer?.id === reply.peer ? reply.message : null;
   const [title, setTitle] = useState(T('Pour toi', 'For you'));
   const [text, setText] = useState('');
   const [picto, setPicto] = useState('coeur');
@@ -2120,21 +2191,24 @@ function Message({ me, onSaved }) {
     blocks.push({ type: 'date' });
     return { cut: true, spacing: 1, blocks };
   }, [title, text, picto, photo, signature]);
-  const { preview, loading } = usePreview(ticket);
+  const { preview, loading } = usePreview(ticket, peer?.id);
   const empty = !text.trim() && !photo;
 
   const print = async () => {
     setPrinting(true);
     try {
-      const r = await api('POST', '/api/print', { ticket, label: `${T('Petit mot', 'Little note')}${title.trim() ? ` · ${title.trim()}` : ''}` });
+      const label = `${T('Petit mot', 'Little note')}${title.trim() ? ` · ${title.trim()}` : ''}`;
+      if (peer) await sendToPeer(peer, ticket, label, replyTo);
+      else printedToast(await api('POST', '/api/print', { ticket, label }), T('Envoyé à l’imprimante !', 'Sent to the printer!'), '💌');
       setDone(true);
-      printedToast(r, T('Envoyé à l’imprimante !', 'Sent to the printer!'), '💌');
       setTimeout(() => setDone(false), 2400);
     } catch (e) { toast(e.message, 'error'); } finally { setPrinting(false); }
   };
 
   return html`<div class="page"><div class="composer">
     <div class="message">
+      ${replyTo && html`<div class="card reply-banner">↩️ ${T(`Réponse à « ${reply.label} », de ${reply.from}`, `Reply to “${reply.label}”, from ${reply.from}`)}</div>`}
+      <${TargetPicker} peers=${peers} here=${here} value=${target} onChange=${setTarget} />
       <${Field} label=${T('Une photo ?', 'A photo?')}><${PhotoField} value=${photo} onChange=${setPhoto} /></${Field}>
       <${Field} label=${T('Un dessin ?', 'A drawing?')}><div class="pictos">
         <button type="button" class=${!picto ? 'on' : ''} aria-label=${T('Aucun', 'None')} onClick=${() => setPicto(null)} style="font-size:15px;font-weight:800">Ø</button>
@@ -2145,7 +2219,7 @@ function Message({ me, onSaved }) {
         onInput=${(e) => setText(e.target.value)}></textarea></${Field}>
       <${Field} label=${T('Signé', 'Signed')}><input class="input" value=${signature} onInput=${(e) => setSignature(e.target.value)} /></${Field}>
       <button class="btn primary big block" disabled=${printing || empty} onClick=${print}>
-        ${printing ? html`<${Spinner} />` : done ? html`<${Icon} name="check" /> ${T('Envoyé !', 'Sent!')}` : html`<${Icon} name="send" /> ${T("Envoyer à l'imprimante", 'Send to the printer')}`}</button>
+        ${printing ? html`<${Spinner} />` : done ? html`<${Icon} name="check" /> ${T('Envoyé !', 'Sent!')}` : html`<${Icon} name="send" /> ${peer ? T(`Envoyer → ${peer.name}`, `Send → ${peer.name}`) : T("Envoyer à l'imprimante", 'Send to the printer')}`}</button>
       <button class="btn ghost block" style="margin-top:8px" disabled=${empty} onClick=${() => setSaveSheet(true)}><${Icon} name="save" /> ${T('Garder comme modèle', 'Keep as a template')}</button>
       <div class="section-title" style="display:block">${T('Aperçu', 'Preview')}</div>
       <div style="display:block" class="message-preview"><${Paper} preview=${preview} loading=${loading} /></div>
@@ -2238,8 +2312,24 @@ function HistoryPreview({ entry, onClose }) {
   </${Sheet}>`;
 }
 
-function History({ users, me }) {
+// État d'un ticket envoyé à un pair, d'après ses accusés : [classe de la pastille, texte].
+function deliveryChip(e) {
+  const x = e.pairing;
+  const at = (iso) => new Date(iso).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
+  if (!e.ok) return ['danger', x.status === 'refused' ? T('Refusé', 'Refused') : T('Non remis', 'Not delivered')];
+  switch (x.status) {
+    case 'printed': return ['ok', T('Imprimé', 'Printed')];
+    case 'received': return ['accent', T('Arrivé', 'Arrived')];
+    case 'queued': return ['warn', T('Attend l’imprimante', 'Waiting for the printer')];
+    case 'held': return ['warn', x.until ? T(`Calme jusqu’à ${at(x.until)}`, `Quiet until ${at(x.until)}`) : T('Heures calmes', 'Quiet hours')];
+    case 'awaiting_approval': return ['warn', T('À valider', 'To approve')];
+    default: return ['accent', T('En route', 'On its way')];
+  }
+}
+
+function History({ users, me, onReply }) {
   const [entries, setEntries] = useState(null);
+  const { peers } = usePeers();
   const [shown, setShown] = useState(null);
   // Relu toutes les 10 s, au retour sur l'onglet et quand l'état de l'imprimante change : un ticket
   // en attente passe à « imprimé » sans qu'on ait à recharger la page.
@@ -2273,14 +2363,24 @@ function History({ users, me }) {
     ${groups.map((g) => html`<div key=${g.label}><div class="history-day">${g.label}</div><div class="card">
       ${g.items.map((e, i) => html`<div class="history-item" key=${i}>
         <div class="history-time">${new Date(e.at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}</div>
-        ${byName[e.by] ? html`<${Avatar} user=${byName[e.by]} size="small" />` : html`<span class="chip" style="height:22px;padding:0 6px"><${Icon} name="clock" /></span>`}
+        ${byName[e.by] ? html`<${Avatar} user=${byName[e.by]} size="small" />` : e.pairing ? html`<span class="chip" style="height:22px;padding:0 6px" aria-hidden="true">📮</span>` : html`<span class="chip" style="height:22px;padding:0 6px"><${Icon} name="clock" /></span>`}
         <div class="grow"><strong>${e.label}</strong>
-          <div class="muted" style="font-size:13px">${e.by === 'planification' ? T('Impression planifiée', 'Scheduled print') : T(`par ${e.by}`, `by ${e.by}`)}${e.printed_at
-            ? T(` · sorti à ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}, en retard`, ` · came out at ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}, late`) : ''}</div>
+          <div class="muted" style="font-size:13px">${e.pairing?.sent
+            ? html`${e.by === 'planification' ? T('Planifié', 'Scheduled') : T(`par ${e.by}`, `by ${e.by}`)}${` → ${e.pairing.name}`}${e.printed_at
+              ? T(` · sorti à ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}`, ` · came out at ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}`) : ''}`
+            : e.pairing ? T(`reçu de ${e.by}`, `received from ${e.by}`)
+            : html`${e.by === 'planification' ? T('Impression planifiée', 'Scheduled print') : T(`par ${e.by}`, `by ${e.by}`)}${e.printed_at
+            ? T(` · sorti à ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}, en retard`, ` · came out at ${new Date(e.printed_at).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })}, late`) : ''}`}</div>
+          ${e.pairing?.reply_to && html`<div class="muted" style="font-size:13px">↩️ ${T(`en réponse à « ${e.pairing.reply_to} »`, `in reply to “${e.pairing.reply_to}”`)}</div>`}
           ${e.errors?.length > 0 && html`<ul class="history-errors">${e.errors.map((err) => html`<li>${err}</li>`)}</ul>`}</div>
-        ${e.queued ? html`<span class="chip warn">${T('En attente', 'Waiting')}</span>` : html`<span class="chip ${e.ok ? (e.errors?.length ? 'warn' : 'ok') : 'danger'}">${e.ok
+        ${e.pairing?.sent ? (([cls, text]) => html`<span class="chip ${cls}">${text}</span>`)(deliveryChip(e))
+          : e.pairing && ['held', 'awaiting_approval'].includes(e.pairing.status) ? html`<span class="chip warn">${e.pairing.status === 'held' ? T('Heures calmes', 'Quiet hours') : T('À valider', 'To approve')}</span>`
+          : e.queued ? html`<span class="chip warn">${T('En attente', 'Waiting')}</span>` : html`<span class="chip ${e.ok ? (e.errors?.length ? 'warn' : 'ok') : 'danger'}">${e.ok
           ? (e.errors?.length ? T('Partiel', 'Partial') : T('Imprimé', 'Printed'))
           : T('Échec', 'Failed')}</span>`}
+        ${e.pairing && !e.pairing.sent && peers.some((p) => p.id === e.pairing.peer) && html`<button class="iconbtn"
+          aria-label=${T(`Répondre à ${e.by} par un petit mot`, `Reply to ${e.by} with a little note`)} title=${T('Répondre par un petit mot', 'Reply with a little note')}
+          onClick=${() => onReply({ peer: e.pairing.peer, message: e.pairing.message, from: e.by, label: e.label })}><${Icon} name="heart" /></button>`}
         ${me?.admin && e.preview && html`<button class="iconbtn" aria-label=${T('Voir le ticket', 'See the ticket')} title=${T('Voir le ticket', 'See the ticket')}
           onClick=${() => setShown(e)}><${Icon} name="eye" /></button>`}
       </div>`)}
@@ -3067,11 +3167,14 @@ function App() {
   const [printer, setPrinter] = useState({ ready: true, status: 'ready', queued: 0, paper: null });
   const [presets, setPresets] = useState(null);
   const [composer, setComposer] = useState(() => store.get('printr.draft', null) || emptyComposer());
+  // Réponse par un petit mot à un ticket reçu d'un pair : oubliée en quittant le petit mot.
+  const [reply, setReply] = useState(null);
   const [scrolled, setScrolled] = useState(false);
   const [menu, setMenu] = useState(false);
   const [wizard, setWizard] = useState(false); // assistant de premier lancement à faire
   const [wifi, setWifi] = useState(null); // première connexion au réseau en cours
   const hash = useHash();
+  useEffect(() => { if (hash !== '#/message') setReply(null); }, [hash]);
 
   const loadPresets = useCallback(() => api('GET', '/api/presets').then(setPresets).catch((e) => toast(e.message, 'error')), []);
   const loadUsers = useCallback(() => api('GET', '/api/users').then(setUsers).catch(() => {}), []);
@@ -3117,6 +3220,7 @@ function App() {
   if (wizard) return html`<${Wizard} me=${me} onDone=${() => { setWizard(false); bus.emit('printer'); }} /><${Toasts} />`;
 
   const openComposer = (state) => { setComposer(state); location.hash = '#/compose'; };
+  const openReply = (r) => { setReply(r); location.hash = '#/message'; };
   const logout = async () => {
     await api('POST', '/api/logout').catch(() => {});
     Object.assign(MY_CATALOG, { favorites: [], recent: [] });
@@ -3129,8 +3233,8 @@ function App() {
 
   let page;
   if (route.hash === '#/compose') page = html`<${Composer} initial=${composer} onSaved=${loadPresets} admin=${me.admin} />`;
-  else if (route.hash === '#/message') page = html`<${Message} me=${me} onSaved=${loadPresets} />`;
-  else if (route.hash === '#/history') page = html`<${History} users=${users} me=${me} />`;
+  else if (route.hash === '#/message') page = html`<${Message} me=${me} onSaved=${loadPresets} reply=${reply} />`;
+  else if (route.hash === '#/history') page = html`<${History} users=${users} me=${me} onReply=${openReply} />`;
   else if (route.hash === '#/courses') page = html`<${Shopping} users=${users} />`;
   else page = html`<${Home} me=${me} presets=${presets} reload=${loadPresets} openComposer=${openComposer} />`;
 

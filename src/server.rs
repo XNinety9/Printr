@@ -944,6 +944,9 @@ struct PrintRequest {
     ticket: Value,
     #[serde(default)]
     label: Option<String>,
+    /// Aperçu seulement : l'instance jumelée dont l'imprimante recevra le ticket.
+    #[serde(default)]
+    peer: Option<String>,
 }
 
 /// Ticket envoyé à une instance jumelée : comme `PrintRequest`, avec le destinataire de la réponse.
@@ -988,6 +991,9 @@ struct ScheduleInput {
     time: String,
     #[serde(default = "yes")]
     enabled: bool,
+    /// Instance jumelée qui reçoit le ticket.
+    #[serde(default)]
+    peer: Option<String>,
 }
 
 fn yes() -> bool {
@@ -1038,7 +1044,8 @@ impl TodoRequest {
     }
 }
 
-fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Result<Vec<Schedule>> {
+/// `peers` : les instances jumelées, dont une planification peut viser l'une.
+fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule], peers: &[String]) -> Result<Vec<Schedule>> {
     inputs
         .into_iter()
         .map(|s| {
@@ -1056,9 +1063,14 @@ fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Resu
             if !valid_time {
                 bail!("{}", tr!("heure invalide : {}", "invalid time: {}", s.time));
             }
+            if let Some(peer) = &s.peer
+                && !peers.contains(peer)
+            {
+                bail!("{}", t("instance jumelée inconnue", "unknown paired instance"));
+            }
             let id = s.id.unwrap_or_else(|| store::new_id(6));
             let last_run = previous.iter().find(|p| p.id == id).and_then(|p| p.last_run);
-            Ok(Schedule { id, days, time: s.time, enabled: s.enabled, last_run })
+            Ok(Schedule { id, days, time: s.time, enabled: s.enabled, last_run, peer: s.peer })
         })
         .collect()
 }
@@ -1599,8 +1611,19 @@ fn handle(app: &App, request: &mut Request) -> Reply {
         (Method::Post, ["api", "preview"]) => {
             let input: PrintRequest = try_reply!(json_body(request));
             let ticket = try_reply!(parse_ticket(&input.ticket));
-            let (doc, reports) = ticket.build(&Ctx::web(false).for_preview(), &mut Silent);
-            let mut out = doc.to_json();
+            // Pour un pair : sa largeur de papier, sa langue et sa page de code.
+            let layout = match &input.peer {
+                Some(id) => {
+                    let store = app.lock_store();
+                    match store.data.pairing.peers.iter().find(|p| &p.id == id) {
+                        Some(peer) => crate::pairing::outbound::layout_for(peer),
+                        None => return Reply::error(404, t("instance jumelée inconnue", "unknown paired instance")),
+                    }
+                }
+                None => crate::layout::Layout::current(),
+            };
+            let (doc, reports) = layout.apply(|| ticket.build(&Ctx::web(false).for_preview(), &mut Silent));
+            let mut out = layout.apply(|| doc.to_json());
             out["cut"] = json!(ticket.cut);
             out["reports"] = json!(
                 reports
@@ -1660,7 +1683,8 @@ fn handle(app: &App, request: &mut Request) -> Reply {
             if input.name.trim().is_empty() {
                 return Reply::error(400, t("donne un nom à ton preset", "give your preset a name"));
             }
-            let schedules = match validate_schedules(input.schedules, &[]) {
+            let peers: Vec<String> = app.lock_store().data.pairing.peers.iter().map(|p| p.id.clone()).collect();
+            let schedules = match validate_schedules(input.schedules, &[], &peers) {
                 Ok(s) => s,
                 Err(e) => return e.into(),
             };
@@ -1706,7 +1730,8 @@ fn handle(app: &App, request: &mut Request) -> Reply {
                 Some(input) => {
                     try_reply!(parse_ticket(&input.ticket));
                     let previous = store.data.presets[index].schedules.clone();
-                    let schedules = match validate_schedules(input.schedules, &previous) {
+                    let peers: Vec<String> = store.data.pairing.peers.iter().map(|p| p.id.clone()).collect();
+                    let schedules = match validate_schedules(input.schedules, &previous, &peers) {
                         Ok(s) => s,
                         Err(e) => return e.into(),
                     };
@@ -2129,12 +2154,15 @@ mod tests {
 
     #[test]
     fn schedules_are_validated() {
-        let ok = vec![ScheduleInput { id: None, days: vec![5, 1, 1], time: "08:30".into(), enabled: true }];
-        let s = validate_schedules(ok, &[]).unwrap();
+        let ok = vec![ScheduleInput { id: None, days: vec![5, 1, 1], time: "08:30".into(), enabled: true, peer: None }];
+        let s = validate_schedules(ok, &[], &[]).unwrap();
         assert_eq!(s[0].days, vec![1, 5]);
-        let bad_time = vec![ScheduleInput { id: None, days: vec![1], time: "25:00".into(), enabled: true }];
-        assert!(validate_schedules(bad_time, &[]).is_err());
-        let bad_day = vec![ScheduleInput { id: None, days: vec![8], time: "08:00".into(), enabled: true }];
-        assert!(validate_schedules(bad_day, &[]).is_err());
+        let bad_time = vec![ScheduleInput { id: None, days: vec![1], time: "25:00".into(), enabled: true, peer: None }];
+        assert!(validate_schedules(bad_time, &[], &[]).is_err());
+        let bad_day = vec![ScheduleInput { id: None, days: vec![8], time: "08:00".into(), enabled: true, peer: None }];
+        assert!(validate_schedules(bad_day, &[], &[]).is_err());
+        let to_peer = || vec![ScheduleInput { id: None, days: vec![1], time: "08:00".into(), enabled: true, peer: Some("SOPHIE".into()) }];
+        assert!(validate_schedules(to_peer(), &[], &[]).is_err(), "pair inconnu");
+        assert_eq!(validate_schedules(to_peer(), &[], &["SOPHIE".into()]).unwrap()[0].peer.as_deref(), Some("SOPHIE"));
     }
 }
