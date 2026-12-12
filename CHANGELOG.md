@@ -21,6 +21,11 @@ Koenig, Tolbert Lanston…
   (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
   follow the paper's column count. Nothing changes on 512-dot paper.
 
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
+
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
 ### Fixed
