@@ -10,9 +10,10 @@
 #   2. un ticket envoyé           → imprimé chez Sophie, en anglais, « printed » chez Maison
 #   3. un gros ticket             → passe en pièce jointe, imprimé
 #   4. validation demandée        → attend chez Sophie, imprimé une fois validé
-#   5. Sophie éteinte             → le ticket est renvoyé, et sort à son retour
-#   6. Maison mise en pause       → refusé, et l'historique de Maison le dit
-#   7. fin du jumelage            → les deux côtés l'oublient
+#   5. heures calmes              → attend chez Sophie, imprimé quand elles finissent
+#   6. Sophie éteinte             → le ticket est renvoyé, et sort à son retour
+#   7. Maison mise en pause       → refusé, et l'historique de Maison le dit
+#   8. fin du jumelage            → les deux côtés l'oublient
 # Les délais de renvoi passent des minutes aux secondes (PRINTR_PAIRING_LAB=1). Rien n'est
 # imprimé : les tickets vont dans des fichiers. Aucun appel à Claude.
 set -euo pipefail
@@ -57,6 +58,7 @@ cargo build -q
 printf ' %s✓%s\n' "$GREEN" "$R"
 BIN=$PWD/target/debug/printr
 
+(exec 3<>"/dev/tcp/127.0.0.1/$NTFY_PORT") 2>/dev/null && fail "le port $NTFY_PORT est déjà pris (un ntfy resté ouvert ?)"
 scripts/ntfy-local.sh --port "$NTFY_PORT" --cache 20s --attachments 20s --keepalive 5s >"$LAB/ntfy.log" 2>&1 &
 NTFY_PID=$!
 curl -s -o /dev/null --retry 30 --retry-connrefused --retry-delay 1 "$NTFY/v1/health" || fail "ntfy ne démarre pas"
@@ -172,7 +174,24 @@ wait_for "Maison ne le voit pas imprimé" 30 sent_status_is printed
 ok "validé, imprimé"
 api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{}}' >/dev/null
 
-step "5. Sophie éteinte"
+step "5. Heures calmes"
+# De la minute précédente à la suivante : au moins 15 s pour que le ticket arrive pendant, et elles
+# finissent avant une minute.
+[ "$(date +%-S)" -gt 45 ] && sleep $((61 - $(date +%-S)))
+QUIET_TO=$(date -d '+1 min' +%H:%M)
+api sophie PUT "/api/pairing/peers/$MAISON" "{\"rules\":{\"quiet_from\":\"$(date -d '-1 min' +%H:%M)\",\"quiet_to\":\"$QUIET_TO\"}}" \
+  | json "d['ok']" >/dev/null || fail "heures calmes"
+send "La nuit" '[{"type":"text","text":"ticket-heures-calmes"}]' >/dev/null
+wait_for "le ticket n'attend pas chez Sophie" 15 waiting
+wait_for "Maison ne le voit pas en attente" 30 sent_status_is held
+paper_has sophie "ticket-heures-calmes" && fail "imprimé pendant les heures calmes"
+ok "en attente jusqu'à $QUIET_TO, et Maison le sait"
+wait_for "le ticket ne sort pas à la fin des heures calmes" 90 paper_has sophie "ticket-heures-calmes"
+wait_for "Maison ne le voit pas imprimé" 30 sent_status_is printed
+ok "imprimé à la fin des heures calmes"
+api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{}}' >/dev/null
+
+step "6. Sophie éteinte"
 kill "${PIDS[sophie]}"
 wait "${PIDS[sophie]}" 2>/dev/null || true
 send "Pendant l'absence" '[{"type":"text","text":"ticket-pendant-absence"}]' >/dev/null
@@ -184,7 +203,7 @@ wait_for "le ticket n'arrive pas après le retour de Sophie" 120 paper_has sophi
 wait_for "Maison ne le voit pas imprimé" 30 sent_status_is printed
 ok "renvoyé par Maison, imprimé au retour de Sophie"
 
-step "6. Maison en pause"
+step "7. Maison en pause"
 api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{"paused":true}}' | json "d['ok']" >/dev/null || fail "pause"
 send "Refusé" '[{"type":"text","text":"ticket-refuse"}]' >/dev/null
 wait_for "Maison ne voit pas le refus" 30 sent_status_is refused
@@ -193,7 +212,7 @@ ERR=$(api maison GET /api/history | json "next(e['errors'][0] for e in d if e.ge
 ok "refusé : « $ERR »"
 api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{}}' >/dev/null
 
-step "7. Fin du jumelage"
+step "8. Fin du jumelage"
 api maison DELETE "/api/pairing/peers/$SOPHIE" | json "d['ok']" >/dev/null || fail "révocation"
 unpaired() { [ "$(api sophie GET /api/pairing | json "len(d['peers'])")" = 0 ]; }
 wait_for "Sophie n'apprend pas la fin du jumelage" 30 unpaired

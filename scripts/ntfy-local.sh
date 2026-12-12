@@ -59,7 +59,15 @@ if [ ! -x "$BIN" ]; then
 fi
 
 DATA=$(mktemp -d)
-trap 'rm -rf "$DATA"' EXIT
+# ntfy tourne derrière un tube : arrêter ce script ne l'arrête pas, donc on l'arrête ici, sinon il
+# garderait le port sans plus avoir de dossier de données.
+NTFY_PID=
+trap '[ -n "$NTFY_PID" ] && kill "$NTFY_PID" 2>/dev/null; rm -rf "$DATA"' EXIT
+trap 'exit 130' INT TERM
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+  echo "le port $PORT est déjà pris (un ntfy resté ouvert ?)" >&2
+  exit 1
+fi
 cat >"$DATA/server.yml" <<EOF
 base-url: "http://127.0.0.1:$PORT"
 listen-http: "127.0.0.1:$PORT"
@@ -74,4 +82,6 @@ EOF
 
 printf '%s▸%s ntfy sur %shttp://127.0.0.1:%s%s %s(messages %s, pièces jointes %s ; Ctrl-C pour arrêter)%s\n' \
   "$B$ORANGE" "$R" "$B" "$PORT" "$R" "$D" "$CACHE" "$ATTACHMENTS" "$R"
-"$BIN" serve --config "$DATA/server.yml" 2>&1 | sed -u "s/^/  ${D}ntfy${R} /"
+"$BIN" serve --config "$DATA/server.yml" > >(sed -u "s/^/  ${D}ntfy${R} /") 2>&1 &
+NTFY_PID=$!
+wait "$NTFY_PID"
