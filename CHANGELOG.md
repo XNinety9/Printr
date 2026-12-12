@@ -18,6 +18,11 @@ Koenig, Tolbert Lanston…
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
   when printed, so drawn blocks keep their 512-dot layout. Without the setting, nothing changes.
 
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
+
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
 ### Fixed
