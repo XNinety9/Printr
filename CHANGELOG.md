@@ -23,6 +23,11 @@ Koenig, Tolbert Lanston…
 - **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
   scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
 
+### Fixed
+- **Mental math, anagram, categories, word search and glitch on 576-dot paper**
+  (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
+  follow the paper's column count. Nothing changes on 512-dot paper.
+
 ### Security
 - **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
   validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
