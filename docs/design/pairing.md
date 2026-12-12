@@ -205,7 +205,7 @@ as `unsupported` and otherwise ignored**, so a newer instance can talk to an old
 | --- | --- | --- |
 | `ticket` | sender → recipient | `from` (display name of the sending user), `label`, `doc` (see below), optional `reply_to` (id of a ticket received) |
 | `ack` | recipient → sender | `ticket` (id), `status`: `received`, `queued` (printer away), `held` (quiet hours, until `until`), `awaiting_approval`, `printed` (with `at`), `refused` (with `reason`: `quota`, `rejected`, `invalid`, `not_allowed`, `unsupported`) |
-| `caps` | both | `version`, `paper_dots` (512 or 576), `codepage` (858 or 850), `lang` (`fr` or `en`), `timezone`, `max_ticket_bytes`, and `printer` (`ready`, `away`, `no_paper`, `cover_open`) |
+| `caps` | both | `version`, `paper_dots` (512 or 576), `codepage` (858 or 850), `lang` (`fr` or `en`), `timezone`, `max_ticket_bytes`, and `printer` (`ready`, `missing`, `paper_out`, `cover_open`) |
 | `revoke` | both | — |
 
 `caps` is sent at pairing time, and again whenever one of its values changes. The printer state is
@@ -354,8 +354,8 @@ All three variables can also be set in the app's advanced settings.
     copy gives identical bytes.
 - **Two-instance lab** (`scripts/labo-jumelage.sh`), like the update lab:
   - two instances on one machine, with separate data directories, ports and `Dump` printers;
-  - a local ntfy in Docker (`binwiederhier/ntfy`), so tests spend no ntfy.sh quota and can stop the
-    server to test outages.
+  - a local ntfy (`scripts/ntfy-local.sh`, a pinned binary whose checksum is verified), so tests spend
+    no ntfy.sh quota and can shorten its retention to test outages.
 
   It scripts the following:
   1. invite, join, accept;

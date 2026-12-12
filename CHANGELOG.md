@@ -11,6 +11,18 @@ Koenig, Tolbert Lanston…
 ## [Unreleased]
 
 ### Added
+- **Pairing** (#48): two Printrs, in two homes, can print on each other's printer, with no port to open
+  and no server to rent. In **My account → Pairing**, one administrator creates an invitation (a code to
+  send, or printed with a QR code), the other pastes it, both see the same check code, and the first
+  accepts. **Print on** in the composer and the little note then sends to the other printer, with the
+  preview at its paper width and in its language; the history follows each ticket (on its way, quiet
+  hours, awaiting approval, printed), a received ticket can be answered with a little note, and a saved
+  ticket can be scheduled to a paired Printr, at the other one's time. The recipient decides: accept or
+  pause, approve each ticket, quiet hours, tickets per hour, and which local accounts may send. Tickets
+  travel through a public [ntfy](https://ntfy.sh) server, encrypted end to end; the sender keeps each
+  one and sends it again until it arrives, for up to 3 days. `PRINTR_PAIRING=off` turns it off,
+  `PRINTR_PAIRING_SERVER` and `PRINTR_PAIRING_TOKEN` choose another ntfy server. Nothing is contacted
+  until an invitation is created or used.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered

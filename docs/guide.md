@@ -653,6 +653,62 @@ cat /dev/ttyACM0        # scan a code: its content shows up on one line
 Anyone who can hold a code in front of the scanner can print, within the hourly quota: put it where
 the printer is, not outside.
 
+## Pairing: printing at a relative's
+
+Two Printrs can be paired: grandma, an aunt or a partner far away has her own, and each of you can
+print on the other's printer as easily as on your own. Nobody opens a port or rents a server: both
+only need to reach the Internet, as for the weather.
+
+**Pairing** takes two administrators and one invitation:
+
+1. Both give their Printr a name in **My account → Pairing** (“Home”, “Grandma's”): it is what the
+   other one sees.
+2. One of you taps **Create an invitation**, and sends the code (`PRINTR1:…`) however you like: a text
+   message, an email, or **Print the invitation**, with its QR code, posted in an envelope. It works
+   once, within 24 hours.
+3. The other one pastes it under **Join a Printr**. Both screens then show the same 6-digit **check
+   code**: compare them on the phone if you want to be sure. A different code means someone else used
+   the invitation first: reject the request.
+4. The one who invited taps **Accept**. Done.
+
+**Sending.** In the composer and the little note, **Print on** chooses the printer: here, or a paired
+one. The preview switches to its paper width and language: what you see is what prints over there.
+The history follows the ticket: on its way, waiting for quiet hours, awaiting approval, printed. A
+ticket received from someone can be answered with a little note (♡ in the history). A saved ticket can
+also be **scheduled to a paired Printr**: it is built at that time, so the weather is fresh, and the
+time is the other one's if you are in different time zones.
+
+**Receiving: you decide.** For each paired Printr, in **My account → Pairing**:
+
+- **Accept their tickets**: off, they are refused, and the sender is told.
+- **Approve each ticket**: tickets wait in **Received tickets waiting** until an administrator prints
+  or rejects them.
+- **Quiet hours** (for example 21:00 to 8:00): tickets that arrive during them come out when they end.
+- **Tickets per hour**: by default, the same limit as for the accounts here
+  (`PRINTR_MAX_TICKETS_PER_HOUR`).
+- **Who here can send them tickets**: the whole family, or some accounts only.
+
+Rights go one way: letting Grandma's print here does not let you print there. Either side can unpair
+at any time, and the other one is told.
+
+**How it travels.** Tickets go through a public [ntfy](https://ntfy.sh) server, `https://ntfy.sh` by
+default, encrypted end to end with a key that only the two Printrs share: ntfy sees that two addresses
+exchange messages, never what they say. The sender renders the ticket and sends the result, so the
+recipient runs no block and fetches nothing. If the other Printr is off, the sender keeps the ticket
+and sends it again (after 15 minutes, 1 hour, 3 hours, then every 6 hours) until it arrives, for up to
+3 days. ntfy.sh is free within limits (250 messages a day per Internet address), far above what a
+family sends.
+
+| Variable | Role |
+| --- | --- |
+| `PRINTR_PAIRING` | `off` turns pairing off: nothing is sent or received |
+| `PRINTR_PAIRING_SERVER` | ntfy server for new pairs (`https://ntfy.sh` by default): another public one, or your own |
+| `PRINTR_PAIRING_TOKEN` | Access token, for a protected ntfy server |
+
+A pair keeps the server it was created on: changing `PRINTR_PAIRING_SERVER` only affects new pairs.
+The pairs and their keys are in `printr.json`, so a backup includes them: restoring it on a new machine
+keeps the pairs, but don't run the same backup on two machines at once.
+
 ## Security
 
 The app can be opened to the Internet behind an HTTPS reverse proxy (Caddy, nginx…). It protects

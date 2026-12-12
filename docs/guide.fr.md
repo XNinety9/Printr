@@ -663,6 +663,63 @@ cat /dev/ttyACM0        # scanne un code : son contenu s'affiche sur une ligne
 Quiconque peut présenter un code au scanner peut imprimer, dans la limite du quota de l'heure : installe-le
 à côté de l'imprimante, pas dehors.
 
+## Jumelage : imprimer chez un proche
+
+Deux Printr peuvent être jumelés : mamie, une tante ou quelqu'un loin de chez toi a le sien, et chacun
+imprime chez l'autre aussi simplement que chez soi. Personne n'ouvre de port ni ne loue de serveur : il
+suffit que les deux aient Internet, comme pour la météo.
+
+**Le jumelage** demande deux administrateurs et une invitation :
+
+1. Chacun donne un nom à son Printr dans **Mon compte → Jumelage** (« Maison », « Chez Mamie ») : c'est
+   ce que l'autre voit.
+2. L'un des deux touche **Créer une invitation** et envoie le code (`PRINTR1:…`) comme il veut : SMS,
+   mail, ou **Imprimer l'invitation**, avec son QR code, glissée dans une enveloppe. Elle sert une fois,
+   pendant 24 heures.
+3. L'autre la colle sous **Rejoindre un Printr**. Les deux écrans affichent alors le même **code de
+   contrôle** à 6 chiffres : comparez-les au téléphone pour en être sûrs. Un code différent veut dire que
+   quelqu'un d'autre a utilisé l'invitation avant : refuse la demande.
+4. Celui qui a invité touche **Accepter**. C'est fait.
+
+**Envoyer.** Dans le composeur et le petit mot, **Imprimer sur** choisit l'imprimante : ici, ou une
+imprimante jumelée. L'aperçu passe à la largeur de son papier et à sa langue : ce que tu vois est ce qui
+sortira là-bas. L'historique suit le ticket : en route, heures calmes, à valider, imprimé. On peut
+répondre à un ticket reçu par un petit mot (♡ dans l'historique). Un ticket enregistré peut aussi être
+**planifié vers un Printr jumelé** : il est construit à l'heure dite, la météo est donc fraîche, et
+l'heure est celle de chez l'autre si vous n'êtes pas dans le même fuseau.
+
+**Recevoir : c'est toi qui décides.** Pour chaque Printr jumelé, dans **Mon compte → Jumelage** :
+
+- **Accepter ses tickets** : désactivé, ils sont refusés, et l'expéditeur en est prévenu.
+- **Valider chaque ticket** : les tickets attendent dans **Tickets reçus en attente** qu'un
+  administrateur les imprime ou les rejette.
+- **Heures calmes** (par exemple de 21 h à 8 h) : les tickets arrivés pendant sortent à la fin.
+- **Tickets par heure** : par défaut, la même limite que pour les comptes d'ici
+  (`PRINTR_MAX_TICKETS_PER_HOUR`).
+- **Qui, ici, peut lui envoyer des tickets** : toute la famille, ou certains comptes seulement.
+
+Les droits vont dans un seul sens : laisser Chez Mamie imprimer ici ne te permet pas d'imprimer chez
+elle. Chacun peut mettre fin au jumelage à tout moment, et l'autre en est prévenu.
+
+**Le trajet.** Les tickets passent par un serveur [ntfy](https://ntfy.sh) public, `https://ntfy.sh` par
+défaut, chiffrés de bout en bout avec une clé que seuls les deux Printr connaissent : ntfy voit que deux
+adresses échangent des messages, jamais ce qu'ils disent. L'expéditeur calcule le ticket et envoie le
+résultat : le destinataire n'exécute aucun bloc et ne va rien chercher. Si l'autre Printr est éteint,
+l'expéditeur garde le ticket et le renvoie (au bout de 15 minutes, 1 heure, 3 heures, puis toutes les
+6 heures) jusqu'à ce qu'il arrive, pendant 3 jours au plus. ntfy.sh est gratuit dans certaines limites
+(250 messages par jour et par adresse Internet), très au-dessus de ce qu'envoie une famille.
+
+| Variable | Rôle |
+| --- | --- |
+| `PRINTR_PAIRING` | `off` coupe le jumelage : rien n'est envoyé ni reçu |
+| `PRINTR_PAIRING_SERVER` | Serveur ntfy des nouveaux jumelages (`https://ntfy.sh` par défaut) : un autre serveur public, ou le tien |
+| `PRINTR_PAIRING_TOKEN` | Jeton d'accès, pour un serveur ntfy protégé |
+
+Un jumelage garde le serveur sur lequel il a été créé : changer `PRINTR_PAIRING_SERVER` ne concerne que
+les nouveaux. Les jumelages et leurs clés sont dans `printr.json`, donc dans la sauvegarde : la restaurer
+sur une nouvelle machine garde les jumelages, mais ne fais pas tourner la même sauvegarde sur deux
+machines à la fois.
+
 ## Sécurité
 
 L'appli peut être ouverte sur Internet derrière un reverse proxy HTTPS (Caddy, nginx…). Elle
