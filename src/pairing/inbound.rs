@@ -164,7 +164,8 @@ fn on_envelope(app: &App, peer_id: &str, text: &str) -> Result<()> {
         }
         (Parsed::Known(Payload::Ticket { id, from, label, doc, reply_to, .. }), Freshness::New) => {
             // Une réponse à l'un de nos tickets : l'historique dira lequel.
-            let reply_to = reply_to.and_then(|m| outbound::sent_entry(&mut store, &peer.id, &m).map(|e| e.label.clone()));
+            let reply_to =
+                reply_to.and_then(|m| outbound::sent_entry(&mut store, &peer.id, &m).map(|e| e.label.clone()));
             return on_ticket(app, store, peer, id, from, label, doc, reply_to);
         }
         (Parsed::Known(Payload::Ack { ticket, status, at, until, reason, .. }), Freshness::New) => {

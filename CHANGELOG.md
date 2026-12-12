@@ -39,11 +39,28 @@ Koenig, Tolbert Lanston…
   ticket that will print. The Raspberry Pi image, `install.sh`, `scripts/deploy.sh` and the Docker
   image install it in `/opt/vetuste`, at a pinned version whose checksum is verified, and Printr finds
   it there; elsewhere, set `PRINTR_VETUSTE`.
+- **`PRINTR_HEADER_STYLE=plain`** for printers that garble reversed text (section headers come out as an
+  unreadable black band), also set in the app (My account → Settings → Section headers): the title is
+  printed in bold over a rule, with no black band. Without the setting, nothing changes.
+
+### Changed
+- **Photo cropping** (#62): a **Rotate** button turns the photo a quarter turn, and the frame formats
+  are now Original (the photo's own shape), Square, 3:4 and 9:16; Original replaces Landscape.
+- **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
+  scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
 
 ### Fixed
 - **A queued ticket that the printer took but held back** (cover open, paper out) was shown as printed
   at once, and stayed so even if it never came out. It now shows as waiting until it is out, and any
   failure is noted in the history.
+- **Mental math, anagram, categories, word search and glitch on 576-dot paper**
+  (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
+  follow the paper's column count. Nothing changes on 512-dot paper.
+
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
 
 ### Upgrading
 - The “Old French” block needs Vetuste Scripteur, which automatic updates do not install.

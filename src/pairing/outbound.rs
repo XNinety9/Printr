@@ -350,6 +350,7 @@ pub fn layout_for(peer: &Peer) -> Layout {
         lang: crate::i18n::Lang::parse(&peer.caps.lang).unwrap_or(here.lang),
         paper_dots: peer.caps.paper_dots,
         pc850: peer.caps.codepage == 850,
+        plain_headers: peer.caps.plain_headers,
     }
 }
 

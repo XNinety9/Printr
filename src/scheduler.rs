@@ -85,14 +85,18 @@ fn run_due(app: &App) {
             Err(e) => {
                 eprintln!(
                     "{}",
-                    tr!("planification « {name} » : ticket invalide ({e})", "schedule \"{name}\": invalid ticket ({e})")
+                    tr!(
+                        "planification « {name} » : ticket invalide ({e})",
+                        "schedule \"{name}\": invalid ticket ({e})"
+                    )
                 );
                 continue;
             }
         };
         if let Some(peer) = peer {
             // Construit maintenant (la météo est fraîche), puis livré comme tout ticket envoyé.
-            match crate::pairing::outbound::send_ticket(app, &peer, &ticket, "planification", Some(&owner), &name, None) {
+            match crate::pairing::outbound::send_ticket(app, &peer, &ticket, "planification", Some(&owner), &name, None)
+            {
                 Ok(_) => eprintln!("{}", tr!("planification « {name} » envoyée", "schedule \"{name}\" sent")),
                 Err(e) => eprintln!(
                     "{}",
@@ -105,7 +109,10 @@ fn run_due(app: &App) {
         match printed.failure {
             None if printed.queued.is_some() => eprintln!(
                 "{}",
-                tr!("planification « {name} » en attente de l'imprimante", "schedule \"{name}\" waiting for the printer")
+                tr!(
+                    "planification « {name} » en attente de l'imprimante",
+                    "schedule \"{name}\" waiting for the printer"
+                )
             ),
             None => eprintln!("{}", tr!("planification « {name} » imprimée", "schedule \"{name}\" printed")),
             Some(e) => {

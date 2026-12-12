@@ -146,15 +146,20 @@ impl Doc {
         self
     }
 
-    /// Bandeau de section : texte inversé sur toute la largeur.
+    /// Bandeau de section : texte inversé sur toute la largeur. Avec `PRINTR_HEADER_STYLE=plain`, titre
+    /// en gras souligné d'un trait, pour les imprimantes dont le texte inversé est illisible.
     pub fn header(&mut self, title: &str) -> &mut Self {
-        let style = Style::default().bold().reverse();
-        let title = cp858::normalize(title).to_uppercase();
+        let plain = plain_headers();
+        let style = if plain { Style::default().bold() } else { Style::default().bold().reverse() };
+        // Complété d'espaces : le bandeau inversé couvre ainsi toute la largeur, et le titre est centré.
         let width = style.columns();
-        let title: String = title.chars().take(width).collect();
+        let title: String = cp858::normalize(title).to_uppercase().chars().take(width).collect();
         let pad = width - title.chars().count();
         let line = format!("{}{}{}", " ".repeat(pad / 2), title, " ".repeat(pad - pad / 2));
         self.ops.push(Op::Line { text: line, style });
+        if plain {
+            self.rule('=');
+        }
         self
     }
 
@@ -384,6 +389,28 @@ fn qr_modules(len: usize) -> u32 {
     }
 }
 
+/// Bandeaux de section sans aplat noir (`PRINTR_HEADER_STYLE=plain`).
+pub fn plain_headers() -> bool {
+    static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    FORCED_PLAIN.get().unwrap_or_else(|| {
+        *PLAIN.get_or_init(|| std::env::var("PRINTR_HEADER_STYLE").is_ok_and(|v| v.trim() == "plain"))
+    })
+}
+
+thread_local! {
+    /// Style de bandeau imposé le temps d'un appel à `with_plain_headers`.
+    static FORCED_PLAIN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Exécute `f` avec ce style de bandeau, sur ce fil seulement : pour mettre en page un ticket
+/// destiné à l'imprimante d'une instance jumelée.
+pub fn with_plain_headers<T>(plain: bool, f: impl FnOnce() -> T) -> T {
+    let before = FORCED_PLAIN.replace(Some(plain));
+    let out = f();
+    FORCED_PLAIN.set(before);
+    out
+}
+
 /// Ligne d'aperçu : la police A (42 colonnes) est centrée sur la largeur du papier (56),
 /// les agrandissements sont simulés en espaçant les lettres.
 fn styled_line(text: &str, style: &Style) -> (String, usize) {
@@ -523,6 +550,23 @@ fn image_preview(img: &GrayImage) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_style_follows_the_layout() {
+        let lines = |plain| {
+            with_plain_headers(plain, || {
+                let mut doc = Doc::new();
+                doc.header("Météo");
+                doc.ops
+                    .iter()
+                    .filter_map(|op| if let Op::Line { style, .. } = op { Some(style.reverse) } else { None })
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Bandeau inversé, ou titre en gras puis un trait, sans aplat noir.
+        assert_eq!(lines(false), vec![true]);
+        assert_eq!(lines(true), vec![false, false]);
+    }
 
     #[test]
     fn wraps_on_words() {

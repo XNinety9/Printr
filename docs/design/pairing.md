@@ -205,7 +205,7 @@ as `unsupported` and otherwise ignored**, so a newer instance can talk to an old
 | --- | --- | --- |
 | `ticket` | sender → recipient | `from` (display name of the sending user), `label`, `doc` (see below), optional `reply_to` (id of a ticket received) |
 | `ack` | recipient → sender | `ticket` (id), `status`: `received`, `queued` (printer away), `held` (quiet hours, until `until`), `awaiting_approval`, `printed` (with `at`), `refused` (with `reason`: `quota`, `rejected`, `invalid`, `not_allowed`, `unsupported`) |
-| `caps` | both | `version`, `paper_dots` (512 or 576), `codepage` (858 or 850), `lang` (`fr` or `en`), `timezone`, `max_ticket_bytes`, and `printer` (`ready`, `missing`, `paper_out`, `cover_open`) |
+| `caps` | both | `version`, `paper_dots` (512 or 576), `codepage` (858 or 850), `lang` (`fr` or `en`), `timezone`, `max_ticket_bytes`, `plain_headers` (true when `PRINTR_HEADER_STYLE=plain`, absent otherwise), and `printer` (`ready`, `missing`, `paper_out`, `cover_open`) |
 | `revoke` | both | — |
 
 `caps` is sent at pairing time, and again whenever one of its values changes. The printer state is

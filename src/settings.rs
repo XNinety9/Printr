@@ -41,6 +41,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("PRINTR_TCP", Kind::Address),
     ("PRINTR_CODEPAGE", Kind::Choice(&["850"])),
     ("PRINTR_PAPER_WIDTH", Kind::Choice(&["576"])),
+    ("PRINTR_HEADER_STYLE", Kind::Choice(&["plain"])),
     ("PRINTR_SCANNER", Kind::Device),
     ("ANTHROPIC_API_KEY", Kind::Secret),
     ("PRINTR_CLAUDE_MODEL", Kind::Text),

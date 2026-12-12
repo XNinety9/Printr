@@ -43,6 +43,9 @@ pub struct Caps {
     pub timezone: Option<String>,
     /// Ticket reçu, au plus, en octets (JSON décompressé).
     pub max_ticket_bytes: u32,
+    /// Bandeaux de section en noir sur blanc (`PRINTR_HEADER_STYLE=plain`) : absent avant la 2.1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain_headers: bool,
     /// État de l'imprimante (« ready », « away », « no_paper », « cover_open »).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printer: Option<String>,
@@ -58,6 +61,7 @@ impl Caps {
             lang: crate::i18n::lang().code().to_owned(),
             timezone: local_timezone(),
             max_ticket_bytes: crypto::MAX_PAYLOAD as u32,
+            plain_headers: crate::doc::plain_headers(),
             printer: None,
         }
     }

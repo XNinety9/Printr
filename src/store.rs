@@ -637,7 +637,8 @@ mod tests {
     fn schedule_fires_once_within_grace() {
         // Mercredi 7 octobre 2026.
         let at = |h, m| Local.with_ymd_and_hms(2026, 10, 7, h, m, 0).unwrap();
-        let mut s = Schedule { id: "s".into(), days: vec![3], time: "08:00".into(), enabled: true, last_run: None, peer: None };
+        let mut s =
+            Schedule { id: "s".into(), days: vec![3], time: "08:00".into(), enabled: true, last_run: None, peer: None };
         let grace = Duration::minutes(15);
         assert!(s.due(at(7, 59), grace).is_none());
         assert!(s.due(at(8, 5), grace).is_some());

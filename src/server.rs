@@ -2161,7 +2161,15 @@ mod tests {
         assert!(validate_schedules(bad_time, &[], &[]).is_err());
         let bad_day = vec![ScheduleInput { id: None, days: vec![8], time: "08:00".into(), enabled: true, peer: None }];
         assert!(validate_schedules(bad_day, &[], &[]).is_err());
-        let to_peer = || vec![ScheduleInput { id: None, days: vec![1], time: "08:00".into(), enabled: true, peer: Some("SOPHIE".into()) }];
+        let to_peer = || {
+            vec![ScheduleInput {
+                id: None,
+                days: vec![1],
+                time: "08:00".into(),
+                enabled: true,
+                peer: Some("SOPHIE".into()),
+            }]
+        };
         assert!(validate_schedules(to_peer(), &[], &[]).is_err(), "pair inconnu");
         assert_eq!(validate_schedules(to_peer(), &[], &["SOPHIE".into()]).unwrap()[0].peer.as_deref(), Some("SOPHIE"));
     }
