@@ -8,6 +8,9 @@ all-features = true
 # Une faille connue ou une dépendance retirée de crates.io bloque la CI.
 yanked = "deny"
 ignore = [
+    # paste : macro abandonnée par son auteur, sans faille connue ; tirée par les décodeurs EXR et
+    # AVIF de la bibliothèque image, dont Printr ne se sert pas.
+    { id = "RUSTSEC-2024-0436", reason = "abandonnée, sans faille ; via image (EXR, AVIF)" },
     # chrono et chrono-tz : déclarées non maintenues, sans faille connue. Elles restent tirées par rrule,
     # sgp4 et feed-rs, si bien que migrer Printr vers jiff ne les retirerait pas de l'arbre.
     { id = "RUSTSEC-2026-0543", reason = "non maintenue, sans faille ; via rrule, sgp4, feed-rs" },
