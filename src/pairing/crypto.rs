@@ -53,6 +53,15 @@ pub fn hkdf<const N: usize>(ikm: &[u8], salt: &[u8], info: &[u8]) -> [u8; N] {
     out
 }
 
+/// HKDF-Expand seul (RFC 5869, §3.3) : `key` est déjà une clé aléatoire (le secret d'une invitation,
+/// la clé de la paire), l'extraction n'y ajouterait rien. `N` octets pour l'usage décrit par `info`.
+pub fn expand<const N: usize>(key: &[u8], info: &[u8]) -> [u8; N] {
+    let prk = hkdf::Prk::new_less_safe(hkdf::HKDF_SHA256, key);
+    let mut out = [0u8; N];
+    prk.expand(&[info], Len(N)).and_then(|okm| okm.fill(&mut out)).expect("longueur HKDF valide");
+    out
+}
+
 fn aead_key(key: &[u8; 32]) -> aead::LessSafeKey {
     aead::LessSafeKey::new(aead::UnboundKey::new(&aead::CHACHA20_POLY1305, key).expect("clé de 32 octets"))
 }

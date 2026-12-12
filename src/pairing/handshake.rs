@@ -102,17 +102,17 @@ pub fn valid_server(url: &str) -> Result<String> {
 }
 
 fn rendezvous(secret: &[u8; 16]) -> String {
-    format!("r{}", base32::encode(&crypto::hkdf::<16>(secret, b"", b"printr pairing rendezvous")).to_lowercase())
+    format!("r{}", base32::encode(&crypto::expand::<16>(secret, b"printr pairing rendezvous")).to_lowercase())
 }
 
 fn invitation_key(secret: &[u8; 16]) -> [u8; 32] {
-    crypto::hkdf(secret, b"", b"printr pairing key")
+    crypto::expand(secret, b"printr pairing key")
 }
 
 /// Sujet des messages de `from` vers `to` (empreintes), tiré de la clé de la paire.
 pub fn topic(pair_key: &[u8; 32], from: &str, to: &str) -> String {
     let info = format!("printr topic {from}>{to}");
-    format!("p{}", base32::encode(&crypto::hkdf::<16>(pair_key, b"", info.as_bytes())).to_lowercase())
+    format!("p{}", base32::encode(&crypto::expand::<16>(pair_key, info.as_bytes())).to_lowercase())
 }
 
 /// Un message signé : le corps JSON tel quel (les octets signés), et sa signature.

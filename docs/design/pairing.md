@@ -89,6 +89,10 @@ Ed25519, ChaCha20-Poly1305 and HKDF-SHA256 come from `ring`, which Printr alread
 comes from `x25519-dalek`, because `ring` cannot save an X25519 private key, and a pending invitation
 must survive a restart (automatic updates restart Printr).
 
+`Expand` is HKDF-Expand alone (RFC 5869, §3.3), for keys that are already random: the invitation
+secret and the pair key. Only the pair key itself goes through HKDF-Extract, from the X25519 shared
+secret, salted with the hash of the transcript.
+
 The identity key (PKCS#8), the pairs and their keys, and the pending invitations are stored in
 `printr.json` under `pairing`, next to the password hashes and session tokens, which are just as
 sensitive (mode 0660, shared with the `printr` group only). Backups (`backup.rs`) therefore include
@@ -107,7 +111,7 @@ ticket printed with a QR code and posted in an envelope.
  subscribes to R = H(s, "rdv")
  invitation = {server, A's Ed25519 pub, eA pub, s}  ──── out of band ────▶
                                                                     ephemeral X25519 eB
-                                                                    K_inv = HKDF(s)
+                                                                    K_inv = Expand(s)
                                ◀── POST R: seal(K_inv, Hello) ──────
                                   Hello = {B's Ed25519 pub, eB pub, name, caps, versions}
                                   signed by B
@@ -133,8 +137,8 @@ ticket printed with a QR code and posted in an envelope.
    expires after 24 h or after one use. `s` and `eA` are kept in `Data.invitations` until then, so a
    restart does not kill it, and the admin can cancel it.
 2. **Hello.** B's admin pastes or scans the invitation. B generates `eB` and publishes on the
-   rendezvous topic `R = "r" + base32(HKDF(s, "printr pairing rendezvous"))`. The message is a
-   *Hello*, sealed with `K_inv = HKDF(s, "printr pairing key")` (ChaCha20-Poly1305). Inside, its body
+   rendezvous topic `R = "r" + base32(Expand(s, "printr pairing rendezvous"))`. The message is a
+   *Hello*, sealed with `K_inv = Expand(s, "printr pairing key")` (ChaCha20-Poly1305). Inside, its body
    is kept as the exact JSON text that B's identity key signed. It contains:
    - B's identity and ephemeral public keys;
    - B's name;
@@ -158,7 +162,7 @@ right person used it.
 ### Topics
 
 Each direction of a pair has its own topic, derived from the pair key:
-`topic(A→B) = "p" + base32(HKDF(pair_key, "printr topic " + A_fp + ">" + B_fp))`, with 16 bytes of
+`topic(A→B) = "p" + base32(Expand(pair_key, "printr topic " + A_fp + ">" + B_fp))`, with 16 bytes of
 output, in lower case (27 characters).
 
 - **Unguessable**: about 128 bits.

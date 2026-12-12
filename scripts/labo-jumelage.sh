@@ -217,7 +217,8 @@ api sophie PUT "/api/pairing/peers/$MAISON" '{"rules":{}}' >/dev/null
 
 step "8. Aperçu pour Sophie"
 TICKET='{"blocks":[{"type":"text","text":"apercu"}]}'
-api maison POST /api/preview "{\"ticket\":$TICKET}" | json "d['paper_dots']" | grep -qx 512 || fail "aperçu d'ici"
+DOTS=$(api maison POST /api/preview "{\"ticket\":$TICKET}" | json "d['paper_dots']")
+[ "$DOTS" = 512 ] || fail "aperçu d'ici : $DOTS points"
 DOTS=$(api maison POST /api/preview "{\"ticket\":$TICKET,\"peer\":\"$SOPHIE\"}" | json "d['paper_dots']")
 [ "$DOTS" = 576 ] || fail "aperçu pour Sophie : $DOTS points"
 ok "512 points ici, 576 pour Sophie"
@@ -247,7 +248,7 @@ BY=$(api sophie GET /api/history | json "next(e['by'] for e in d if e['label']==
 ok "imprimé chez Sophie, au nom de « $BY », et Maison le voit"
 
 if [ $KEEP = 1 ]; then
-  printf '\n%s▸ 11. Fin du jumelage%s %s(sautée : les deux instances restent jumelées pour l’appli)%s\n' "$B$ORANGE" "$R" "$D" "$R"
+  printf '\n%s▸ 11. Fin du jumelage%s %s%s%s\n' "$B$ORANGE" "$R" "$D" "(sautée : les deux instances restent jumelées pour l'appli)" "$R"
 else
   step "11. Fin du jumelage"
   api maison DELETE "/api/pairing/peers/$SOPHIE" | json "d['ok']" >/dev/null || fail "révocation"
