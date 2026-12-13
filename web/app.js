@@ -255,26 +255,16 @@ const BLOCKS = [
     summary: (b) => b.text,
   },
   {
-    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un paragraphe libre', 'A free paragraph'),
-    defaults: { text: '', align: 'left' },
+    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un message libre, avec des emoji', 'A free message, with emoji'),
+    defaults: { text: '', mono: false, size: 'normal', align: 'left' },
     fields: [
-      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux…', 'Write whatever you like…') },
+      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux… 😊', 'Write whatever you like… 😊') },
+      { key: 'mono', label: T('Police à chasse fixe', 'Monospaced font'), kind: 'toggle' },
+      { key: 'size', label: T('Taille', 'Size'), kind: 'segmented', options: [['small', T('Petite', 'Small')], ['normal', T('Normale', 'Normal')], ['large', T('Grande', 'Large')], ['huge', T('Énorme', 'Huge')]] },
       { key: 'align', label: T('Alignement', 'Alignment'), kind: 'segmented', options: [['left', T('Gauche', 'Left')], ['center', T('Centré', 'Centered')], ['right', T('Droite', 'Right')]] },
-      { key: 'size', label: T('Taille', 'Size'), kind: 'segmented', options: [[1, T('Normale', 'Normal')], [2, T('Grande', 'Large')], [3, T('Énorme', 'Huge')]] },
       { key: 'bold', label: T('Gras', 'Bold'), kind: 'toggle' },
       { key: 'underline', label: T('Souligné', 'Underline'), kind: 'toggle' },
       { key: 'reverse', label: T('Inversé (blanc sur noir)', 'Inverted (white on black)'), kind: 'toggle' },
-      { key: 'small', label: T('Petite police', 'Small font'), kind: 'toggle' },
-    ],
-    summary: (b) => b.text || T('Vide', 'Empty'),
-  },
-  {
-    type: 'emoji_text', label: T('Texte avec emoji', 'Text with emoji'), emoji: '😊', group: G.layout,
-    desc: T('Un message avec des emoji en noir et blanc', 'A message with black and white emoji'),
-    defaults: { text: '', size: 28, align: 'left' },
-    fields: [
-      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux… 😊', 'Write whatever you like… 😊') },
-      { key: 'align', label: T('Alignement', 'Alignment'), kind: 'segmented', options: [['left', T('Gauche', 'Left')], ['center', T('Centré', 'Centered')], ['right', T('Droite', 'Right')]] },
     ],
     summary: (b) => b.text || T('Vide', 'Empty'),
   },
@@ -881,6 +871,18 @@ const templateBlocks = (tpl) => tpl.blocks.filter(([type]) => offered(BLOCK[type
 
 const emptyComposer = () => ({ id: null, name: '', icon: '🧾', shared: false, schedules: [], cut: true, spacing: 1, blocks: [] });
 
+// Ancien schéma du bloc texte : size numérique ×1/×2/×3, champ `small`, mono implicite
+// (police de l'imprimante, à chasse fixe). Converti vers le schéma actuel au chargement.
+const LEGACY_TEXT_SIZES = { 1: 'normal', 2: 'large', 3: 'huge' };
+const migrateTextBlock = (data) => {
+  if (data.type !== 'text') return data;
+  const d = { ...data };
+  if (d.mono === undefined) d.mono = true;
+  if (typeof d.size === 'number') d.size = LEGACY_TEXT_SIZES[d.size] || 'normal';
+  if (d.small) { d.size = 'small'; delete d.small; }
+  return d;
+};
+
 function composerFromPreset(preset, copy = false) {
   const t = preset.ticket || {};
   return {
@@ -891,7 +893,7 @@ function composerFromPreset(preset, copy = false) {
     schedules: copy ? [] : clone(preset.schedules || []),
     cut: t.cut ?? true,
     spacing: t.spacing ?? 1,
-    blocks: (t.blocks || []).map((data) => ({ uid: uid(), open: false, data: { ...clone(BLOCK[data.type]?.defaults || {}), ...data } })),
+    blocks: (t.blocks || []).map((data) => ({ uid: uid(), open: false, data: migrateTextBlock({ ...clone(BLOCK[data.type]?.defaults || {}), ...data }) })),
   };
 }
 
@@ -1585,7 +1587,7 @@ const KEYWORDS = {
   birthdays: 'anniversaires birthdays age fete party famille family compte a rebours countdown',
   chess: 'echecs chess probleme puzzle lichess mat checkmate echiquier board strategie',
   chores: 'taches menageres chores menage housework corvees rotation famille family planning',
-  title: 'titre title gros big', text: 'texte text paragraphe paragraph message', emoji_text: 'texte text emoji emoticone message', date: 'date jour day calendrier',
+  title: 'titre title gros big', text: 'texte text emoji emoticone paragraphe paragraph message', date: 'date jour day calendrier',
   separator: 'separateur separator ligne line trait', feed: 'espace space blanc vide blank', cut: 'coupe cut couper ciseaux scissors morceau piece',
   image: 'image photo picture', qr: 'qr code lien link url', picto: 'pictogramme pictogram coeur heart etoile star dessin drawing',
   weather: 'meteo weather pluie rain temps soleil sun temperature', barnum: 'horoscope astrologie astrology signe sign zodiaque ciel sky',
@@ -1613,7 +1615,7 @@ const KIDS = ['fortune', 'story', 'picto', 'riddle', 'workout', 'word_search', '
 const TOGETHER = ['riddle', 'workout', 'petit_bac', 'anagram'];
 // Ni réseau ni Claude : tout est calculé sur place, gratuitement.
 const OFFLINE = [
-  'title', 'text', 'emoji_text', 'date', 'separator', 'feed', 'image', 'qr', 'picto', 'barnum', 'saint', 'quote', 'moon', 'holidays', 'countdown',
+  'title', 'text', 'date', 'separator', 'feed', 'image', 'qr', 'picto', 'barnum', 'saint', 'quote', 'moon', 'holidays', 'countdown',
   'riddle', 'workout', 'sudoku', 'word_search', 'train_tracks', 'maze', 'nonogram', 'petit_bac', 'mental_math', 'anagram', 'cipher',
   'coloring', 'coupon', 'todo', 'shopping', 'bins', 'wifi', 'monthly_report', 'chores', 'birthdays', 'kakuro', 'takuzu', 'hashi', 'fortune',
 ];

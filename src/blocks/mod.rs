@@ -14,7 +14,6 @@ mod coloring;
 mod coupon;
 mod crossword;
 mod crypto;
-pub(crate) mod emoji_text;
 mod fortune;
 mod glitch;
 mod hashi;
@@ -40,6 +39,7 @@ mod story;
 mod sudoku;
 mod sun;
 mod takuzu;
+mod text_image;
 mod train_tracks;
 mod weather;
 mod weather_icon;
@@ -139,23 +139,20 @@ pub enum Block {
     },
     Text {
         text: String,
+        /// Police à chasse fixe, comme l'ancienne police de l'imprimante.
+        #[serde(default = "yes")]
+        mono: bool,
+        #[serde(default)]
+        size: text_image::Size,
         #[serde(default)]
         bold: bool,
         #[serde(default)]
         underline: bool,
         #[serde(default)]
         reverse: bool,
+        /// Ancien champ « petite police », remplacé par `size: "small"`.
         #[serde(default)]
         small: bool,
-        #[serde(default = "one")]
-        size: u8,
-        #[serde(default)]
-        align: Align,
-    },
-    EmojiText {
-        text: String,
-        #[serde(default = "emoji_text::default_size")]
-        size: u32,
         #[serde(default)]
         align: Align,
     },
@@ -765,7 +762,6 @@ impl Block {
             Block::RecipeFromIngredients { .. } => i18n::t("qu'est-ce qu'on mange ?", "what's for dinner?"),
             Block::Title { .. } => i18n::t("titre", "title"),
             Block::Text { .. } => i18n::t("texte", "text"),
-            Block::EmojiText { .. } => i18n::t("texte avec emoji", "text with emoji"),
             Block::Glitch { .. } => "glitch",
             Block::Separator { .. } => i18n::t("séparateur", "separator"),
             Block::Date { .. } => "date",
@@ -890,19 +886,17 @@ impl Block {
             Block::Title { text, size } => {
                 doc.text(text, Style::default().bold().center().size(*size));
             }
-            Block::Text { text, bold, underline, reverse, small, size, align } => {
-                let style = Style {
+            Block::Text { text, mono, size, bold, underline, reverse, small, align } => {
+                let size = if *small { text_image::Size::Small } else { *size };
+                let options = text_image::Options {
+                    mono: *mono,
+                    size,
                     bold: *bold,
                     underline: *underline,
                     reverse: *reverse,
-                    small: *small,
                     align: *align,
-                    ..Style::default()
                 };
-                doc.text(text, style.size(*size));
-            }
-            Block::EmojiText { text, size, align } => {
-                if let Some(image) = emoji_text::render(text, *size, *align)? {
+                if let Some(image) = text_image::render(text, &options)? {
                     doc.image(image);
                 }
             }
@@ -1234,9 +1228,9 @@ mod tests {
     fn cut_block_comes_after_spacing_and_starts_next_piece_at_top() {
         let t: Ticket = serde_json::from_str(
             r#"{"spacing": 2, "blocks": [
-                {"type": "text", "text": "avant"},
+                {"type": "title", "text": "avant"},
                 {"type": "coupe"},
-                {"type": "text", "text": "après"}
+                {"type": "title", "text": "après"}
             ]}"#,
         )
         .unwrap();
@@ -1340,7 +1334,8 @@ mod tests {
         let (doc, reports) = t.build(&ctx, &mut Silent);
         let preview = doc.preview(true);
         assert_eq!(reports.iter().filter(|r| r.error.is_some()).count(), 1);
-        assert!(preview.contains("avant") && preview.contains("après"));
+        // Les blocs texte rendent désormais des images ; les deux entourent le bloc en erreur.
+        assert_eq!(doc.ops.iter().filter(|op| matches!(op, Op::Image(_))).count(), 2);
         assert!(preview.contains("image indisponible"));
     }
 
@@ -1404,6 +1399,7 @@ mod tests {
         .expect("le ticket se lit");
         let (doc, reports) = t.build(&Ctx::new(false).for_preview(), &mut Silent);
         assert_eq!(reports.iter().filter(|r| r.error.is_some()).count(), 8);
-        assert!(doc.preview(false).contains("toujours là"));
+        // Le bloc texte rend désormais une image, et elle est bien là.
+        assert!(doc.ops.iter().any(|op| matches!(op, Op::Image(_))));
     }
 }

@@ -13,8 +13,13 @@ Koenig, Tolbert Lanston…
   'original', 'square', '3/4', '9/16'.
 
 ### Added
-- **Text with emoji** block: Unicode text and monochrome Noto Emoji rendered as an image, with an
-  offline preview matching the print. The `emoji-text` command compares font sizes and weights on paper.
+- **Text block rewritten**: rendered as an image with the embedded variable Noto Sans, Noto Sans Mono
+  and monochrome Noto Emoji fonts, so emoji print everywhere in the block and the offline preview
+  matches the print exactly. New `size` values `small`/`normal`/`large`/`huge` replace the old
+  ×1/×2/×3 magnification and the `small` flag (both still accepted from older tickets); `mono`
+  switches to the proportional Noto Sans. In mono `normal` size, lines wrap at the same columns as the
+  native printer font. Differences with the previous native rendering: underline and reverse are emulated
+  in the image, and `reverse` inverts the full paper width instead of just the printed text.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
