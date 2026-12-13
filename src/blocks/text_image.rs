@@ -149,6 +149,13 @@ fn put_black(image: &mut GrayImage, x: i32, y: i32) {
     }
 }
 
+/// Facteur de suréchantillonnage : le texte est rastérisé à ×4 puis réduit par
+/// moyenne avant le seuil noir/blanc.
+const SCALE: u32 = 4;
+/// Seuil de couverture moyenne (0-255) au-delà duquel un point est noir :
+/// plus bas = plus gras, plus haut = plus fin.
+const THRESHOLD: u32 = 128;
+
 /// Rend le texte en image b/n sur toute la largeur du papier, ou None s'il est vide.
 pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
     ensure!(text.len() <= MAX_TEXT_BYTES, "{}", i18n::t("texte trop long", "text is too long"));
@@ -156,7 +163,7 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
         return Ok(None);
     }
 
-    let em = options.size.em();
+    let em = options.size.em() * SCALE;
     let mut renderer = renderer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Renderer { fonts, cache } = &mut *renderer;
     if cache.image_cache.len() > 4096 {
@@ -164,7 +171,7 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
     }
     let line_height = (em as f32 * 1.5).ceil();
     let mut buffer = Buffer::new(fonts, Metrics::new(em as f32, line_height));
-    buffer.set_size(Some(raster::paper_dots() as f32), None);
+    buffer.set_size(Some((raster::paper_dots() * SCALE) as f32), None);
 
     let weight = if options.bold { Weight(700) } else { Weight(400) };
     let body = Family::Name(if options.mono { "Noto Sans Mono" } else { "Noto Sans" });
@@ -185,13 +192,18 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
     buffer.shape_until_scroll(fonts, false);
 
     let height = buffer.layout_runs().map(|run| (run.line_top + run.line_height).ceil() as u32).max().unwrap_or(0);
-    ensure!(height <= MAX_HEIGHT, "{}", i18n::t("texte trop long à imprimer", "text is too long to print"));
+    let width = raster::paper_dots() * SCALE;
+    ensure!(height / SCALE <= MAX_HEIGHT, "{}", i18n::t("texte trop long à imprimer", "text is too long to print"));
     if height == 0 {
         return Ok(None);
     }
-    let mut image = GrayImage::from_pixel(raster::paper_dots(), height, Luma([255]));
+    // Couverture grise à ×4 : on accumule l'alpha sans seuil, la décision
+    // noir/blanc est prise après réduction, éclairée par 16 sous-échantillons.
+    let mut coverage = GrayImage::from_pixel(width, height, Luma([0]));
+    let mut lines = Vec::new();
     for run in buffer.layout_runs() {
-        let band = run.line_top..run.line_top + run.line_height;
+        let band = (run.line_top / SCALE as f32).round() as u32
+            ..((run.line_top + run.line_height) / SCALE as f32).ceil() as u32;
         let mut ink: Option<(i32, i32)> = None;
         for glyph in run.glyphs {
             let physical = glyph.physical((0., 0.), 1.);
@@ -203,25 +215,54 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
                     let range = ink.get_or_insert((px, px));
                     range.0 = range.0.min(px);
                     range.1 = range.1.max(px);
-                    put_black(&mut image, px, y + dy);
+                    if let Some(p) = coverage.get_pixel_mut_checked(px.max(0) as u32, (y + dy).max(0) as u32) {
+                        p.0[0] = p.0[0].max(color.a());
+                    }
                 }
             });
         }
         let Some((min_x, max_x)) = ink else { continue };
+        lines.push((min_x, max_x, band, run.line_y));
+    }
+
+    // Réduction S×S par moyenne, puis seuil : règle majoritaire des 16 sous-pixels.
+    let dots = raster::paper_dots();
+    let height = (height / SCALE).max(1);
+    let mut image = GrayImage::from_pixel(dots, height, Luma([255]));
+    for y in 0..height {
+        for x in 0..dots {
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for sy in 0..SCALE {
+                for sx in 0..SCALE {
+                    if let Some(p) = coverage.get_pixel_checked(x * SCALE + sx, y * SCALE + sy) {
+                        sum += p.0[0] as u32;
+                        count += 1;
+                    }
+                }
+            }
+            if sum >= THRESHOLD * count {
+                image.put_pixel(x, y, Luma([0]));
+            }
+        }
+    }
+    for (min_x, max_x, band, baseline) in lines {
+        let min_x = min_x.div_euclid(SCALE as i32).max(0);
+        let max_x = max_x.div_euclid(SCALE as i32).min(dots as i32 - 1);
         // Souligné : métriques des polices Noto (table post), sous la ligne de base.
         if options.underline {
-            let y = run.line_y + em as f32 * 0.1;
-            let thickness = (em as f32 * 0.05).ceil().max(1.) as i32;
+            let y = baseline as f32 / SCALE as f32 + (em / SCALE) as f32 * 0.1;
+            let thickness = ((em / SCALE) as f32 * 0.05).ceil().max(1.) as i32;
             for dy in 0..thickness {
-                for x in min_x.max(0)..=max_x.min(image.width() as i32 - 1) {
+                for x in min_x..=max_x {
                     put_black(&mut image, x, y as i32 + dy);
                 }
             }
         }
         // Inversé : bande pleine largeur du papier, contrairement au natif.
         if options.reverse {
-            for y in band.start as u32..band.end.ceil().min(height as f32) as u32 {
-                for x in 0..image.width() {
+            for y in band.start..band.end.min(height) {
+                for x in 0..dots {
                     let pixel = image.get_pixel_mut(x, y);
                     pixel.0[0] = 255 - pixel.0[0];
                 }
