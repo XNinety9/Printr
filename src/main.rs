@@ -144,7 +144,7 @@ enum Command {
         #[arg(long)]
         no_cut: bool,
     },
-    /// Imprime une image (réduite à 512 px de large, tramée)
+    /// Imprime une image (réduite à la largeur du papier, tramée)
     Image {
         /// Fichier image (PNG, JPEG, GIF…)
         #[arg(value_name = "IMAGE")]
@@ -270,7 +270,7 @@ fn in_english(command: clap::Command) -> clap::Command {
             "user" => "Manages the web app accounts",
             "test" => "Prints a test ticket (styles, accents, QR code)",
             "text" => "Prints text (reads standard input if no text is given)",
-            "image" => "Prints an image (scaled to 512 px wide, dithered)",
+            "image" => "Prints an image (scaled to the paper width, dithered)",
             "add" => "Creates an account (asks for the password)",
             "passwd" => "Changes an account's password",
             "remove" => "Deletes an account and its presets",

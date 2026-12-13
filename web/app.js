@@ -116,15 +116,10 @@ async function loadPhoto(file) {
   }
 }
 
-// Découpe la zone cadrée avant l'envoi. La limite de 10 000 px correspond au décodeur du serveur.
-const PAPER_DOTS = 512;
-const MAX_UPLOAD_DIMENSION = 10_000;
-function cropPhoto(photo, crop, max = 1024) {
-  const scale = Math.min(
-    Math.max(PAPER_DOTS, Math.min(max, crop.w)) / crop.w,
-    MAX_UPLOAD_DIMENSION / crop.w,
-    MAX_UPLOAD_DIMENSION / crop.h,
-  );
+// Découpe la zone cadrée d'une photo et la réduit avant l'envoi : rapide même en 4G. Une petite
+// zone (fort zoom) est agrandie à la largeur du papier : le cadre remplit toujours le ticket.
+function cropPhoto(source, crop, paperDots, max = 1024) {
+  const scale = Math.max(paperDots, Math.min(max, crop.w)) / crop.w;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(crop.w * scale));
   canvas.height = Math.max(1, Math.round(crop.h * scale));
@@ -1021,11 +1016,11 @@ function PhotoField({ value, onChange }) {
   const pick = async (file) => {
     if (!file) return;
     try {
-      const source = await loadPhoto(file);
+      const [source, status] = await Promise.all([loadPhoto(file), api('GET', '/api/status')]);
       const w = source.width, h = source.height;
       setFormat('original');
       setView({ zoom: 1, cx: 0.5, cy: 0.5 });
-      setPhoto({ source, url: URL.createObjectURL(file), w, h, rotation: 0 });
+      setPhoto({ source, url: URL.createObjectURL(file), w, h, rotation: 0, paperDots: status.paper_dots || 512 });
       setEditing(true);
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -1050,7 +1045,7 @@ function PhotoField({ value, onChange }) {
     onChange(null);
     const timer = setTimeout(async () => {
       try {
-        const id = await uploadBlob(await cropPhoto(photo, cropArea(photo, ratio, view)));
+        const id = await uploadBlob(await cropPhoto(photo, cropArea(photo, ratio, view), photo.paperDots));
         if (n === sent.current) onChange(id);
       } catch (e) { if (n === sent.current) toast(e.message, 'error'); } finally { if (n === sent.current) setBusy(false); }
     }, 600);
@@ -1311,7 +1306,7 @@ function Paper({ preview, loading }) {
 
 function PaperMeta({ preview }) {
   if (!preview) return null;
-  const cm = Math.round((preview.height_dots / 180) * 2.54);
+  const cm = Math.round((preview.height_dots / preview.paper_dpi) * 2.54);
   const failed = preview.reports.filter((r) => r.error).length;
   const count = preview.reports.length;
   return html`<div class="paper-meta">

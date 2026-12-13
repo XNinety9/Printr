@@ -28,8 +28,8 @@ pub fn duration(d: Duration) -> String {
 }
 
 /// Longueur de papier lisible : « 12 cm », « 1,2 m ».
-fn paper_length(dots: u32) -> String {
-    let cm = dots as f64 / 180.0 * 2.54;
+fn paper_length(dots: u32, dpi: u32) -> String {
+    let cm = dots as f64 / f64::from(dpi) * 2.54;
     if cm < 100.0 { format!("{cm:.0} cm") } else { decimal(format!("{:.1} m", cm / 100.0)) }
 }
 
@@ -166,7 +166,7 @@ pub fn summary(doc: &Doc, blocks: usize, destination: Option<&str>, elapsed: Dur
     if blocks > 0 {
         details.push(plural(blocks, t("bloc", "block")));
     }
-    details.push(tr!("≈ {} de papier", "≈ {} of paper", paper_length(doc.height_dots())));
+    details.push(tr!("≈ {} de papier", "≈ {} of paper", paper_length(doc.height_dots(), crate::raster::paper_dpi())));
     if failures > 0 {
         details.push(format!("{WARN}{}{WARN:#}", tr!("{} en échec", "{} failed", failures)));
     }
@@ -267,8 +267,10 @@ mod tests {
     fn formats() {
         assert_eq!(duration(Duration::from_millis(312)), "312 ms");
         assert_eq!(duration(Duration::from_millis(1450)), "1,4 s");
-        assert_eq!(paper_length(180), "3 cm");
-        assert_eq!(paper_length(7200), "1,0 m");
+        assert_eq!(paper_length(180, 180), "3 cm");
+        assert_eq!(paper_length(7200, 180), "1,0 m");
+        assert_eq!(paper_length(1800, 180), "25 cm");
+        assert_eq!(paper_length(1800, 203), "23 cm");
         assert_eq!(plural(1, "bloc"), "1 bloc");
         assert_eq!(plural(3, "bloc"), "3 blocs");
     }

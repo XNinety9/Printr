@@ -278,7 +278,7 @@ impl App {
         let mut stalled = false;
         let mut busy = false;
         let at = Utc::now();
-        let paper_mm = (doc.height_dots() as f64 * 25.4 / 180.0).round() as u32;
+        let paper_mm = (doc.height_dots() as f64 * 25.4 / f64::from(crate::raster::paper_dpi())).round() as u32;
         // Gardé jusqu'à l'historique : un envoi en suspens y est noté avant qu'on puisse le solder.
         let printer = self.printer.lock().unwrap_or_else(|e| e.into_inner());
         let (failure, queued) = match crate::output::render(&doc, ticket.cut) {
@@ -979,11 +979,7 @@ fn preset_json(preset: &Preset, store: &Store) -> Value {
 /// Enregistre une photo envoyée par l'interface : réduite à la largeur du papier, en PNG.
 fn save_upload(bytes: &[u8]) -> Result<String> {
     let img = crate::raster::decode(bytes)?;
-    let img = if img.width() > crate::raster::PRINT_WIDTH {
-        img.resize(crate::raster::PRINT_WIDTH, u32::MAX, image::imageops::FilterType::Lanczos3)
-    } else {
-        img
-    };
+    let img = crate::raster::fit_width(&img, crate::raster::paper_dots());
     let dir = store::uploads_dir().context(t("répertoire de données introuvable", "data directory not found"))?;
     std::fs::create_dir_all(&dir)?;
     let id = store::new_id(12);
@@ -1298,6 +1294,7 @@ fn handle(app: &App, request: &mut Request) -> Reply {
                 "printer": app.destination,
                 "printer_ready": app.printer_status() == Status::Ready,
                 "printer_status": app.printer_status().code(),
+                "paper_dots": crate::raster::paper_dots(),
                 "queued": queued,
                 "paper": paper,
                 "hidden_blocks": hidden_blocks,
