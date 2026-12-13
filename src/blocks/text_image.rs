@@ -251,7 +251,7 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
         let max_x = max_x.div_euclid(SCALE as i32).min(dots as i32 - 1);
         // Souligné : métriques des polices Noto (table post), sous la ligne de base.
         if options.underline {
-            let y = baseline as f32 / SCALE as f32 + (em / SCALE) as f32 * 0.1;
+            let y = baseline / SCALE as f32 + (em / SCALE) as f32 * 0.1;
             let thickness = ((em / SCALE) as f32 * 0.05).ceil().max(1.) as i32;
             for dy in 0..thickness {
                 for x in min_x..=max_x {
@@ -298,7 +298,7 @@ mod tests {
             assert_eq!(img.width(), raster::paper_dots());
             assert!(img.pixels().all(|p| p.0[0] == 0 || p.0[0] == 255));
             assert!(img.pixels().any(|p| p.0[0] == 0));
-            assert!(img.height() >= size.em() as u32);
+            assert!(img.height() >= size.em());
         }
         let left = render_at("Salut 😊", &Options::default());
         let center = render_at("Salut 😊", &Options { align: Align::Center, ..Options::default() });
