@@ -139,7 +139,7 @@ pub enum Block {
     },
     Text {
         text: String,
-        /// Police à chasse fixe, comme l'ancienne police de l'imprimante.
+        /// Police à chasse fixe, comme la police de l'imprimante.
         #[serde(default = "yes")]
         mono: bool,
         #[serde(default)]
