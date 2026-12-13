@@ -1,6 +1,5 @@
 //! Texte Unicode rendu en image.
 
-use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Result, ensure};
@@ -12,11 +11,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::{doc::Align, i18n, raster};
 
 const SIZES: [u32; 5] = [20, 24, 28, 32, 40];
-const ATLAS_EMOJIS: [&str; 16] =
-    ["😀", "😂", "😊", "❤️", "👍", "🎉", "🎂", "⭐", "⚠", "♥", "☎", "⚙", "🔥", "📦", "🚚", "✅"];
-const TILE: u32 = 64;
-const ORIGIN_X: i32 = 8;
-const BASELINE: i32 = 56;
 const MARGIN: i32 = 8;
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_HEIGHT: u32 = 10000;
@@ -45,21 +39,6 @@ fn renderer() -> &'static Mutex<Renderer> {
     RENDERER.get_or_init(|| Mutex::new(Renderer::new()))
 }
 
-fn atlas() -> &'static GrayImage {
-    static ATLAS: OnceLock<GrayImage> = OnceLock::new();
-    ATLAS.get_or_init(|| {
-        image::load_from_memory(include_bytes!("../../assets/fonts/emoji-atlas.png"))
-            .expect("atlas emoji intégré invalide")
-            .to_luma8()
-    })
-}
-
-fn emoji_index(grapheme: &str) -> Option<usize> {
-    // VS16 est facultatif pour les symboles pré-calculés ; VS15 demande du texte.
-    let grapheme = grapheme.strip_suffix('\u{fe0f}').unwrap_or(grapheme);
-    ATLAS_EMOJIS.iter().position(|emoji| emoji.strip_suffix('\u{fe0f}').unwrap_or(emoji) == grapheme)
-}
-
 fn is_emoji(grapheme: &str) -> bool {
     if grapheme.contains('\u{fe0e}') {
         return false;
@@ -78,10 +57,10 @@ fn put_black(image: &mut GrayImage, x: i32, y: i32) {
 /// `size` est la taille de la police en points d'imprimante, et non en points typographiques.
 pub fn render(text: &str, size: u32, align: Align) -> Result<Option<GrayImage>> {
     ensure!(SIZES.contains(&size), "{}", i18n::t("taille de texte invalide", "invalid text size"));
-    render_with_options(text, size, 400, align, true)
+    render_with_options(text, size, 400, align)
 }
 
-/// Rendu de comparaison : la police est redessinée à la graisse demandée, sans atlas 400.
+/// Rendu de comparaison : la police est redessinée à la graisse demandée.
 pub fn render_test(text: &str, size: u32, weight: u16) -> Result<Option<GrayImage>> {
     ensure!((8..=96).contains(&size), "{}", i18n::t("taille attendue entre 8 et 96", "size must be between 8 and 96"));
     ensure!(
@@ -89,10 +68,10 @@ pub fn render_test(text: &str, size: u32, weight: u16) -> Result<Option<GrayImag
         "{}",
         i18n::t("graisse attendue entre 300 et 700", "weight must be between 300 and 700")
     );
-    render_with_options(text, size, weight, Align::Left, false)
+    render_with_options(text, size, weight, Align::Left)
 }
 
-fn render_with_options(text: &str, size: u32, weight: u16, align: Align, use_atlas: bool) -> Result<Option<GrayImage>> {
+fn render_with_options(text: &str, size: u32, weight: u16, align: Align) -> Result<Option<GrayImage>> {
     ensure!(text.len() <= MAX_TEXT_BYTES, "{}", i18n::t("texte trop long", "text is too long"));
     if text.is_empty() {
         return Ok(None);
@@ -110,23 +89,11 @@ fn render_with_options(text: &str, size: u32, weight: u16, align: Align, use_atl
 
     let normal = Attrs::new().family(Family::Name("Noto Sans")).weight(Weight(weight));
     let emoji = Attrs::new().family(Family::Name("Noto Emoji")).weight(Weight(weight));
-    // Une métadonnée distincte par occurrence permet de remplacer toute une séquence
-    // (y compris son éventuel sélecteur de variante) par une seule image pré-calculée.
-    let mut sprites = Vec::new();
+    // VS16 est facultatif : Noto Emoji est déjà en présentation emoji, et le sélecteur
+    // ne doit pas changer le rendu (VS15, présentation texte, reste du côté Noto Sans).
     let spans = text.graphemes(true).map(|g| {
-        if let Some(index) = emoji_index(g) {
-            let attrs = emoji.clone();
-            if use_atlas {
-                sprites.push(index);
-                (g, attrs.metadata(sprites.len()))
-            } else {
-                (g, attrs)
-            }
-        } else if is_emoji(g) {
-            (g, emoji.clone())
-        } else {
-            (g, normal.clone())
-        }
+        let g = g.strip_suffix('\u{fe0f}').unwrap_or(g);
+        if is_emoji(g) { (g, emoji.clone()) } else { (g, normal.clone()) }
     });
     let alignment = match align {
         Align::Left => cosmic_text::Align::Left,
@@ -142,32 +109,16 @@ fn render_with_options(text: &str, size: u32, weight: u16, align: Align, use_atl
         return Ok(None);
     }
     let mut image = GrayImage::from_pixel(width, height, Luma([255]));
-    let size_index = SIZES.iter().position(|s| *s == size);
-    let mut drawn = HashSet::new();
     for run in buffer.layout_runs() {
         for glyph in run.glyphs {
             let physical = glyph.physical((0., 0.), 1.);
             let x = MARGIN + physical.x;
             let y = run.line_y as i32 + physical.y;
-            if glyph.metadata > 0 {
-                if drawn.insert(glyph.metadata) {
-                    let tile_x = sprites[glyph.metadata - 1] as u32 * TILE;
-                    let tile_y = size_index.expect("taille de l'atlas vérifiée") as u32 * TILE;
-                    for sy in 0..TILE {
-                        for sx in 0..TILE {
-                            if atlas().get_pixel(tile_x + sx, tile_y + sy).0[0] == 0 {
-                                put_black(&mut image, x + sx as i32 - ORIGIN_X, y + sy as i32 - BASELINE);
-                            }
-                        }
-                    }
+            cache.with_pixels(fonts, physical.cache_key, Color::rgb(0, 0, 0), |dx, dy, color| {
+                if color.a() >= 128 {
+                    put_black(&mut image, x + dx, y + dy);
                 }
-            } else {
-                cache.with_pixels(fonts, physical.cache_key, Color::rgb(0, 0, 0), |dx, dy, color| {
-                    if color.a() >= 128 {
-                        put_black(&mut image, x + dx, y + dy);
-                    }
-                });
-            }
+            });
         }
     }
     Ok(Some(image))
@@ -202,47 +153,30 @@ mod tests {
     }
 
     #[test]
-    fn precomputed_emoji_repeat_and_fallback() {
+    fn emoji_variants_and_fallback() {
         let count = |img: &GrayImage| img.pixels().filter(|p| p.0[0] == 0).count();
-        assert_eq!(atlas().dimensions(), (TILE * ATLAS_EMOJIS.len() as u32, TILE * SIZES.len() as u32));
-        for row in 0..SIZES.len() as u32 {
-            for col in 0..ATLAS_EMOJIS.len() as u32 {
-                let tile = image::imageops::crop_imm(atlas(), col * TILE, row * TILE, TILE, TILE).to_image();
-                assert!(count(&tile) > 0);
-                let image = render(ATLAS_EMOJIS[col as usize], SIZES[row as usize], Align::Left).unwrap().unwrap();
-                assert_eq!(
-                    count(&image),
-                    count(&tile),
-                    "{} at {} dots",
-                    ATLAS_EMOJIS[col as usize],
-                    SIZES[row as usize]
-                );
-            }
-        }
         let one = render("😀", 28, Align::Left).unwrap().unwrap();
-        let two = render("😀 😀", 28, Align::Left).unwrap().unwrap();
         assert!(count(&one) > 20);
-        let tile = image::imageops::crop_imm(atlas(), 0, 2 * TILE, TILE, TILE).to_image();
-        assert_eq!(count(&one), count(&tile));
-        assert_eq!(count(&two), 2 * count(&one));
+        let two = render("😀 😀", 28, Align::Left).unwrap().unwrap();
+        // La police rasterise à la position subpixel : les occurrences ne sont pas
+        // des copies bit-à-bit, mais chacune doit être dessinée.
+        assert!(count(&two) > count(&one) * 3 / 2);
         assert_eq!(render("❤", 28, Align::Left).unwrap(), render("❤️", 28, Align::Left).unwrap());
         for symbol in ["⚠", "♥", "☎", "⚙", "😀", "🔥", "📦", "🚚", "✅"] {
-            assert!(emoji_index(symbol).is_some(), "{symbol}");
-            assert_eq!(emoji_index(symbol), emoji_index(&format!("{symbol}\u{fe0f}")));
+            assert!(count(&render(symbol, 28, Align::Left).unwrap().unwrap()) > 20, "{symbol}");
             assert_eq!(
                 render(symbol, 28, Align::Left).unwrap(),
                 render(&format!("{symbol}\u{fe0f}"), 28, Align::Left).unwrap(),
                 "{symbol} avec sélecteur de variante"
             );
         }
-        assert!(emoji_index("✓").is_none());
-        assert!(emoji_index("★").is_none());
-        assert_ne!(emoji_index("♥"), emoji_index("❤️"));
-        assert!(emoji_index("👍🏽").is_none());
         assert!(count(&render("🦊", 28, Align::Left).unwrap().unwrap()) > 20);
+        assert!(count(&render("👍🏽", 28, Align::Left).unwrap().unwrap()) > 20);
         assert!(count(&render("👨‍👩‍👧", 28, Align::Left).unwrap().unwrap()) > 20);
         assert!(!is_emoji("1"));
         assert!(is_emoji("1️⃣"));
+        assert!(!is_emoji("✓"));
+        assert!(!is_emoji("★"));
     }
 
     #[test]
@@ -285,39 +219,5 @@ mod tests {
         let preview_image = image::load_from_memory(&png).unwrap().to_luma8();
         let crate::doc::Op::Image(printed_image) = &doc.ops[0] else { panic!("image attendue") };
         assert_eq!(&preview_image, printed_image);
-    }
-
-    // Régénération volontaire de la planche : cargo test make_emoji_atlas -- --ignored
-    // Les cases peuvent ensuite être retouchées individuellement pour l'impression thermique.
-    #[test]
-    #[ignore]
-    fn make_emoji_atlas() {
-        let Renderer { mut fonts, mut cache } = Renderer::new();
-        let mut atlas = GrayImage::from_pixel(TILE * ATLAS_EMOJIS.len() as u32, TILE * SIZES.len() as u32, Luma([255]));
-        for (row, size) in SIZES.iter().enumerate() {
-            for (column, text) in ATLAS_EMOJIS.iter().enumerate() {
-                let attrs = Attrs::new().family(Family::Name("Noto Emoji"));
-                let mut buffer = Buffer::new(&mut fonts, Metrics::new(*size as f32, *size as f32 * 1.5));
-                buffer.set_size(Some(TILE as f32), None);
-                buffer.set_text(text, &attrs, Shaping::Advanced, None);
-                buffer.shape_until_scroll(&mut fonts, false);
-                for run in buffer.layout_runs() {
-                    for glyph in run.glyphs {
-                        assert_ne!(glyph.glyph_id, 0, "glyphe absent : {text}");
-                        let p = glyph.physical((0., 0.), 1.);
-                        cache.with_pixels(&mut fonts, p.cache_key, Color::rgb(0, 0, 0), |x, y, color| {
-                            if color.a() >= 128 {
-                                let x = column as i32 * TILE as i32 + ORIGIN_X + p.x + x;
-                                let y = row as i32 * TILE as i32 + BASELINE + p.y + y;
-                                assert!(x >= column as i32 * TILE as i32 && x < (column as i32 + 1) * TILE as i32);
-                                assert!(y >= row as i32 * TILE as i32 && y < (row as i32 + 1) * TILE as i32);
-                                put_black(&mut atlas, x, y);
-                            }
-                        });
-                    }
-                }
-            }
-        }
-        atlas.save("assets/fonts/emoji-atlas.png").unwrap();
     }
 }
