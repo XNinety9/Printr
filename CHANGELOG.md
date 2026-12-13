@@ -20,6 +20,8 @@ Koenig, Tolbert Lanston…
   switches to the proportional Noto Sans. In mono `normal` size, lines wrap at the same columns as the
   native printer font. Differences with the previous native rendering: underline and reverse are emulated
   in the image, and `reverse` inverts the full paper width instead of just the printed text.
+- **Preview at native resolution**: the preview paper is displayed at 1 dot = 1 pixel when the screen
+  allows (adapts on small screens); clicking the preview opens it full size.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
