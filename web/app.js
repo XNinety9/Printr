@@ -255,12 +255,12 @@ const BLOCKS = [
     summary: (b) => b.text,
   },
   {
-    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un message libre, avec des emoji', 'A free message, with emoji'),
-    defaults: { text: '', mono: false, size: 'normal', align: 'left' },
+    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un message libre, avec des émojis en grande taille', 'A free message, with emoji in large sizes'),
+    defaults: { text: '', mono: false, size: 1, align: 'left' },
     fields: [
-      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux… 😊', 'Write whatever you like… 😊') },
-      { key: 'mono', label: T('Police à chasse fixe', 'Monospaced font'), kind: 'toggle' },
-      { key: 'size', label: T('Taille', 'Size'), kind: 'segmented', options: [['small', T('Petite', 'Small')], ['normal', T('Normale', 'Normal')], ['large', T('Grande', 'Large')], ['huge', T('Énorme', 'Huge')]] },
+      { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux…', 'Write whatever you like…') },
+      { key: 'size', label: T('Taille', 'Size'), kind: 'text-size' },
+      { key: 'mono', label: T('Police à chasse fixe', 'Monospaced font'), kind: 'toggle', when: (b) => b.size >= 40 },
       { key: 'align', label: T('Alignement', 'Alignment'), kind: 'segmented', options: [['left', T('Gauche', 'Left')], ['center', T('Centré', 'Centered')], ['right', T('Droite', 'Right')]] },
       { key: 'bold', label: T('Gras', 'Bold'), kind: 'toggle' },
       { key: 'underline', label: T('Souligné', 'Underline'), kind: 'toggle' },
@@ -871,17 +871,18 @@ const templateBlocks = (tpl) => tpl.blocks.filter(([type]) => offered(BLOCK[type
 
 const emptyComposer = () => ({ id: null, name: '', icon: '🧾', shared: false, schedules: [], cut: true, spacing: 1, blocks: [] });
 
-// Ancien schéma du bloc texte : size numérique ×1/×2/×3, champ `small`, mono implicite
-// (police de l'imprimante, à chasse fixe). Converti vers le schéma actuel au chargement.
-const LEGACY_TEXT_SIZES = { 1: 'normal', 2: 'large', 3: 'huge' };
+// L'ancien champ small est converti à l'ouverture dans l'éditeur uniquement.
 const migrateTextBlock = (data) => {
   if (data.type !== 'text') return data;
   const d = { ...data };
-  if (d.mono === undefined) d.mono = true;
-  if (typeof d.size === 'number') d.size = LEGACY_TEXT_SIZES[d.size] || 'normal';
-  if (d.small) { d.size = 'small'; delete d.small; }
+  if (d.small) d.size = 0;
+  delete d.small;
   return d;
 };
+const migrateComposer = (state) => ({
+  ...state,
+  blocks: state.blocks.map((block) => ({ ...block, data: migrateTextBlock(block.data) })),
+});
 
 function composerFromPreset(preset, copy = false) {
   const t = preset.ticket || {};
@@ -1226,6 +1227,18 @@ function FieldInput({ field, value, onChange }) {
       </select>`;
     case 'segmented':
       return html`<${Segmented} options=${field.options} value=${value} onChange=${onChange} />`;
+    case 'text-size': {
+      const options = [[0, T('Petite', 'Small')], [1, T('Normale', 'Normal')], [40, T('Grande', 'Large')], [60, T('Énorme', 'Huge')]];
+      if (!options.some(([v]) => v === value)) {
+        const label = value < 40
+          ? (value <= 8 ? `Native ×${value}` : T(`Native ×8 (taille ${value})`, `Native ×8 (size ${value})`))
+          : T(`${value} points`, `${value} dots`);
+        options.push([value, label]);
+      }
+      return html`<${Segmented} options=${options} value=${value} onChange=${onChange} />
+        ${value < 40 && html`<span class="help">${T('Les émojis nécessitent une grande taille.', 'Emoji require a large size.')}
+          <button type="button" class="text-size-action" onClick=${() => onChange(40)}>${T('Passer en grande taille', 'Use large size')}</button></span>`}`;
+    }
     case 'multi':
       return html`<${Multi} options=${field.options} value=${value} onChange=${onChange} />`;
     case 'icons':
@@ -2015,7 +2028,7 @@ function TicketConfigSheet({ ticket, label, onClose }) {
 }
 
 function Composer({ initial, onSaved, admin }) {
-  const [state, setState] = useState(initial);
+  const [state, setState] = useState(() => migrateComposer(initial));
   // Catalogue ouvert : `{ at }` = position d'insertion (à la fin si absente).
   const [catalog, setCatalog] = useState(null);
   const [saveSheet, setSaveSheet] = useState(null);
@@ -2026,7 +2039,7 @@ function Composer({ initial, onSaved, admin }) {
   const ticket = useMemo(() => toTicket(state), [state]);
   const { preview, loading } = usePreview(ticket);
 
-  useEffect(() => setState(initial), [initial]);
+  useEffect(() => setState(migrateComposer(initial)), [initial]);
   // Brouillon gardé localement tant qu'il n'est pas enregistré.
   useEffect(() => { if (!state.id) store.set('printr.draft', state); }, [state]);
 

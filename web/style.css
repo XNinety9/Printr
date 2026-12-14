@@ -229,6 +229,7 @@ img { max-width: 100%; display: block; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field > label, .label { font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
 .field .help { font-size: 12.5px; color: var(--muted); }
+.text-size-action { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .input, select.input, textarea.input {
   width: 100%; min-height: 44px; padding: 10px 14px;
   border: 1.5px solid var(--line-strong); border-radius: var(--radius-sm);

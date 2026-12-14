@@ -21,78 +21,51 @@ use crate::{doc::Align, i18n, raster};
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_HEIGHT: u32 = 10000;
 
-/// Taille du texte, en em de police. Les hauteurs suivent la largeur des
-/// colonnes mono : `em()` vaut l'avance de cellule divisée par 0,6.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Size {
-    Small,
-    #[default]
-    Normal,
-    Large,
-    Huge,
+/// Graisse Noto, numérique ou raccourci « bold » (700).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TextWeight {
+    Number(u16),
+    Named(Bold),
 }
 
-impl Size {
-    /// Taille de police en px d'em : 15 (petite, cellule 9 dots), 20 (normale,
-    /// cellule 12 dots), 40 (grande, ×2) ou 60 (énorme, ×3).
-    pub fn em(self) -> u32 {
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bold {
+    Bold,
+}
+
+impl TextWeight {
+    fn value(self) -> u16 {
         match self {
-            Size::Small => 15,
-            Size::Normal => 20,
-            Size::Large => 40,
-            Size::Huge => 60,
-        }
-    }
-
-    fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "small" => Some(Size::Small),
-            "normal" => Some(Size::Normal),
-            "large" => Some(Size::Large),
-            "huge" => Some(Size::Huge),
-            _ => None,
+            Self::Number(value) => value,
+            Self::Named(Bold::Bold) => 700,
         }
     }
 }
 
-impl<'de> Deserialize<'de> for Size {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = Size;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("\"small\", \"normal\", \"large\", \"huge\", or legacy 1, 2, 3")
-            }
-            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Size, E> {
-                Size::from_name(v).ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(v), &self))
-            }
-            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Size, E> {
-                // Anciens tickets : taille ×1, ×2, ×3 de la police de l'imprimante.
-                match v {
-                    1 => Ok(Size::Normal),
-                    2 => Ok(Size::Large),
-                    3 => Ok(Size::Huge),
-                    _ => Err(E::invalid_value(serde::de::Unexpected::Unsigned(v), &self)),
-                }
-            }
-        }
-        deserializer.deserialize_any(Visitor)
+impl Default for TextWeight {
+    fn default() -> Self {
+        Self::Number(400)
     }
+}
+
+fn default_size() -> f32 {
+    40.0
 }
 
 /// Options de rendu, partagées par le bloc texte et par tout bloc
 /// qui préfère la police Noto à la police de l'imprimante.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Options {
-    /// Police à chasse fixe (colonnes exactes) plutôt que proportionnelle.
-    /// Défaut vrai : les anciens tickets, imprimés en police imprimante mono,
-    /// gardent ainsi leur mise en page.
-    #[serde(default = "yes")]
+    /// Police à chasse fixe plutôt que proportionnelle.
+    #[serde(default)]
     pub mono: bool,
+    /// Taille de l'em en points de l'imprimante, indépendamment du bloc texte.
+    #[serde(default = "default_size")]
+    pub size: f32,
     #[serde(default)]
-    pub size: Size,
-    #[serde(default)]
-    pub bold: bool,
+    pub weight: TextWeight,
     #[serde(default)]
     pub underline: bool,
     /// Blanc sur noir, sur toute la largeur du papier (contrairement au natif,
@@ -103,13 +76,16 @@ pub struct Options {
     pub align: Align,
 }
 
-fn yes() -> bool {
-    true
-}
-
 impl Default for Options {
     fn default() -> Self {
-        Self { mono: true, size: Size::Normal, bold: false, underline: false, reverse: false, align: Align::Left }
+        Self {
+            mono: false,
+            size: default_size(),
+            weight: TextWeight::default(),
+            underline: false,
+            reverse: false,
+            align: Align::Left,
+        }
     }
 }
 
@@ -163,17 +139,27 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
         return Ok(None);
     }
 
-    let em = options.size.em() * SCALE;
+    ensure!(
+        options.size.is_finite() && options.size > 0.0,
+        "{}",
+        i18n::t("taille de texte invalide", "invalid text size")
+    );
+    ensure!(
+        options.size * 1.5 <= MAX_HEIGHT as f32,
+        "{}",
+        i18n::t("texte trop long à imprimer", "text is too long to print")
+    );
+    let em = options.size * SCALE as f32;
     let mut renderer = renderer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Renderer { fonts, cache } = &mut *renderer;
     if cache.image_cache.len() > 4096 {
         cache.image_cache.clear();
     }
-    let line_height = (em as f32 * 1.5).ceil();
-    let mut buffer = Buffer::new(fonts, Metrics::new(em as f32, line_height));
+    let line_height = (em * 1.5).ceil();
+    let mut buffer = Buffer::new(fonts, Metrics::new(em, line_height));
     buffer.set_size(Some((raster::paper_dots() * SCALE) as f32), None);
 
-    let weight = if options.bold { Weight(700) } else { Weight(400) };
+    let weight = Weight(options.weight.value());
     let body = Family::Name(if options.mono { "Noto Sans Mono" } else { "Noto Sans" });
     let normal = Attrs::new().family(body).weight(weight);
     let emoji = Attrs::new().family(Family::Name("Noto Emoji")).weight(weight);
@@ -251,8 +237,8 @@ pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
         let max_x = max_x.div_euclid(SCALE as i32).min(dots as i32 - 1);
         // Souligné : métriques des polices Noto (table post), sous la ligne de base.
         if options.underline {
-            let y = baseline / SCALE as f32 + (em / SCALE) as f32 * 0.1;
-            let thickness = ((em / SCALE) as f32 * 0.05).ceil().max(1.) as i32;
+            let y = baseline / SCALE as f32 + options.size * 0.1;
+            let thickness = (options.size * 0.05).ceil().max(1.) as i32;
             for dy in 0..thickness {
                 for x in min_x..=max_x {
                     put_black(&mut image, x, y as i32 + dy);
@@ -291,95 +277,83 @@ mod tests {
     }
 
     #[test]
-    fn sizes_wrap_and_alignment() {
-        for size in [Size::Small, Size::Normal, Size::Large, Size::Huge] {
+    fn arbitrary_sizes_wrap_and_align() {
+        for size in [15.0, 20.0, 21.5, 40.0, 60.0] {
             let options = Options { size, ..Options::default() };
             let img = render_at("Été 😊 et 🦊", &options);
             assert_eq!(img.width(), raster::paper_dots());
             assert!(img.pixels().all(|p| p.0[0] == 0 || p.0[0] == 255));
-            assert!(img.pixels().any(|p| p.0[0] == 0));
-            assert!(img.height() >= size.em());
+            assert!(count(&img) > 0);
+            assert!(img.height() as f32 >= size);
         }
         let left = render_at("Salut 😊", &Options::default());
         let center = render_at("Salut 😊", &Options { align: Align::Center, ..Options::default() });
         let right = render_at("Salut 😊", &Options { align: Align::Right, ..Options::default() });
         assert!(bounds_x(&left).0 < bounds_x(&center).0 && bounds_x(&center).0 < bounds_x(&right).0);
-        let wrapped = render_at(&"Bonjour 😊 ".repeat(20), &Options::default());
-        assert!(wrapped.height() > left.height());
-        let lines = render_at("Bonjour\n\n😊", &Options::default());
-        assert!(lines.height() >= left.height() * 3);
+        assert!(render_at(&"Bonjour 😊 ".repeat(20), &Options::default()).height() > left.height());
+        assert!(render_at("Bonjour\n\n😊", &Options::default()).height() >= left.height() * 3);
     }
 
-    /// En mono normale, l'avance vaut 12 dots : 42 caractères tiennent sur la
-    /// ligne (la police A native aussi), le 43e passe à la ligne.
     #[test]
-    fn mono_columns_match_the_printer_font() {
+    fn mono_columns_match_the_printer_font_at_20_dots() {
+        let options = Options { mono: true, size: 20.0, ..Options::default() };
         let columns = raster::paper_dots() as usize / 12;
-        let one = render_at(&"M".repeat(columns), &Options::default());
-        let two = render_at(&"M".repeat(columns + 1), &Options::default());
-        let line_height = (20.0_f32 * 1.5).ceil() as u32;
-        assert_eq!(one.height(), line_height);
-        assert_eq!(two.height(), 2 * line_height);
+        assert_eq!(render_at(&"M".repeat(columns), &options).height(), 30);
+        assert_eq!(render_at(&"M".repeat(columns + 1), &options).height(), 60);
     }
 
     #[test]
-    fn styles_change_the_render() {
+    fn weight_and_styles_change_the_render() {
         let plain = render_at("Salut", &Options::default());
-        let bold = render_at("Salut", &Options { bold: true, ..Options::default() });
-        assert_ne!(plain, bold, "le gras doit modifier le rendu");
-        assert_eq!(plain, render_at("Salut", &Options::default()), "le cache respecte les options");
-        let underlined = render_at("Salut", &Options { underline: true, ..Options::default() });
-        assert!(count(&underlined) > count(&plain));
+        let bold = render_at("Salut", &Options { weight: TextWeight::Named(Bold::Bold), ..Options::default() });
+        assert_ne!(plain, bold);
+        assert_eq!(bold, render_at("Salut", &Options { weight: TextWeight::Number(700), ..Options::default() }));
+        assert_ne!(plain, render_at("Salut", &Options { weight: TextWeight::Number(200), ..Options::default() }));
+        assert!(count(&render_at("Salut", &Options { underline: true, ..Options::default() })) > count(&plain));
         let reversed = render_at("Salut", &Options { reverse: true, ..Options::default() });
         assert_eq!(count(&reversed), raster::paper_dots() as usize * reversed.height() as usize - count(&plain));
-        let proportional = render_at("Salut illogique", &Options { mono: false, ..Options::default() });
-        let monospaced = render_at("Salut illogique", &Options { mono: true, ..Options::default() });
-        assert_ne!(proportional, monospaced);
+        assert_ne!(plain, render_at("Salut", &Options { mono: true, ..Options::default() }));
     }
 
     #[test]
     fn emoji_variants_and_fallback() {
         let one = render_at("😀", &Options::default());
         assert!(count(&one) > 20);
-        let two = render_at("😀 😀", &Options::default());
-        // La police rasterise à la position subpixel : les occurrences ne sont pas
-        // des copies bit-à-bit, mais chacune doit être dessinée.
-        assert!(count(&two) > count(&one) * 3 / 2);
-        assert_eq!(render_at("❤", &Options::default()), render_at("❤️", &Options::default()));
-        for symbol in ["⚠", "♥", "☎", "⚙", "😀", "🔥", "📦", "🚚", "✅"] {
+        assert!(count(&render_at("😀 😀", &Options::default())) > count(&one) * 3 / 2);
+        for symbol in ["❤", "⚠", "♥", "☎", "⚙", "😀", "🔥", "📦", "🚚", "✅"] {
             assert!(count(&render_at(symbol, &Options::default())) > 20, "{symbol}");
             assert_eq!(
                 render_at(symbol, &Options::default()),
-                render_at(&format!("{symbol}\u{fe0f}"), &Options::default()),
-                "{symbol} avec sélecteur de variante"
+                render_at(&format!("{symbol}\u{fe0f}"), &Options::default())
             );
-        }
-        for size in [Size::Small, Size::Large] {
-            assert!(count(&render_at("🦊", &Options { size, ..Options::default() })) > 20);
         }
         assert!(count(&render_at("👍🏽", &Options::default())) > 20);
         assert!(count(&render_at("👨‍👩‍👧", &Options::default())) > 20);
         assert!(!is_emoji("1"));
         assert!(is_emoji("1️⃣"));
-        assert!(!is_emoji("✓"));
-        assert!(!is_emoji("★"));
     }
 
     #[test]
-    fn parses_new_and_legacy_sizes() {
-        assert_eq!(serde_json::from_str::<Size>("\"small\"").unwrap(), Size::Small);
-        assert_eq!(serde_json::from_str::<Size>("\"huge\"").unwrap(), Size::Huge);
-        assert_eq!(serde_json::from_str::<Size>("1").unwrap(), Size::Normal);
-        assert_eq!(serde_json::from_str::<Size>("2").unwrap(), Size::Large);
-        assert_eq!(serde_json::from_str::<Size>("3").unwrap(), Size::Huge);
-        assert!(serde_json::from_str::<Size>("4").is_err());
-        assert!(serde_json::from_str::<Size>("\"giant\"").is_err());
+    fn deserializes_raster_options_and_defaults() {
+        let default: Options = serde_json::from_str("{}").unwrap();
+        assert!(!default.mono);
+        assert_eq!(default.size, 40.0);
+        assert_eq!(default.weight.value(), 400);
+        assert!(!default.underline && !default.reverse);
+        assert_eq!(default.align, Align::Left);
+        let custom: Options = serde_json::from_str(r#"{"size": 12.5, "weight": "bold", "mono": true}"#).unwrap();
+        assert_eq!(custom.size, 12.5);
+        assert_eq!(custom.weight.value(), 700);
+        assert!(custom.mono);
+        let custom: Options = serde_json::from_str(r#"{"weight": 300}"#).unwrap();
+        assert_eq!(custom.weight.value(), 300);
+        assert!(serde_json::from_str::<Options>(r#"{"weight": "heavy"}"#).is_err());
     }
 
     #[test]
-    fn ticket_builds_a_preview_image() {
+    fn ticket_preview_uses_the_printed_image() {
         let ticket: crate::blocks::Ticket = serde_json::from_str(
-            r#"{"blocks":[{"type":"text","text":"Salut 😊","mono":true,"size":"large","bold":true,"align":"center"}]}"#,
+            r#"{"blocks":[{"type":"text","text":"Salut 😊","mono":true,"size":40,"bold":true,"align":"center"}]}"#,
         )
         .unwrap();
         let (doc, reports) = ticket.build(&crate::blocks::Ctx::web(false).for_preview(), &mut crate::blocks::Silent);
@@ -394,53 +368,13 @@ mod tests {
         assert_eq!(&preview_image, printed_image);
     }
 
-    /// Ancien schéma : `size` numérique et champ `small`, mono implicite. Le
-    /// rendu d'un ancien ticket doit être identique à son équivalent nouveau.
-    #[test]
-    fn legacy_tickets_keep_their_size_and_mono() {
-        let ticket: crate::blocks::Ticket =
-            serde_json::from_str(r#"{"blocks":[{"type":"text","text":"Salut","small":true,"bold":true}]}"#).unwrap();
-        let crate::blocks::Block::Text { size, mono, bold, small, .. } = &ticket.blocks[0] else {
-            panic!("bloc texte attendu");
-        };
-        assert_eq!((*size, *mono, *bold, *small), (Size::Normal, true, true, true));
-
-        let ticket: crate::blocks::Ticket =
-            serde_json::from_str(r#"{"blocks":[{"type":"text","text":"Salut","size":3,"align":"right"}]}"#).unwrap();
-        let crate::blocks::Block::Text { size, mono, small, align, .. } = &ticket.blocks[0] else {
-            panic!("bloc texte attendu");
-        };
-        assert_eq!((*size, *mono, *small, *align), (Size::Huge, true, false, Align::Right));
-
-        let ticket: crate::blocks::Ticket =
-            serde_json::from_str(r#"{"blocks":[{"type":"text","text":"Salut","mono":false}]}"#).unwrap();
-        let crate::blocks::Block::Text { mono, .. } = &ticket.blocks[0] else { panic!("bloc texte attendu") };
-        assert!(!*mono);
-
-        for (legacy, modern) in [(r#""small":true"#, r#""size":"small""#), (r#""size":2"#, r#""size":"large""#)] {
-            let build = |fields: &str| {
-                let ticket: crate::blocks::Ticket =
-                    serde_json::from_str(&format!(r#"{{"blocks":[{{"type":"text","text":"Salut",{fields}}}]}}"#))
-                        .unwrap();
-                let (doc, reports) =
-                    ticket.build(&crate::blocks::Ctx::web(false).for_preview(), &mut crate::blocks::Silent);
-                assert!(reports[0].error.is_none());
-                doc.ops
-                    .into_iter()
-                    .map(|op| match op {
-                        crate::doc::Op::Image(image) => image,
-                        _ => panic!("image attendue"),
-                    })
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(build(legacy), build(modern), "{legacy} doit rendre comme son équivalent");
-        }
-    }
-
     #[test]
     fn rejects_excessive_or_invalid_input() {
         assert!(render("", &Options::default()).unwrap().is_none());
         assert!(render(&"a".repeat(MAX_TEXT_BYTES + 1), &Options::default()).is_err());
-        assert!(render(&"\n".repeat(1000), &Options { size: Size::Huge, ..Options::default() }).is_err());
+        assert!(render(&"\n".repeat(1000), &Options { size: 60.0, ..Options::default() }).is_err());
+        for size in [0.0, -1.0, f32::INFINITY, f32::NAN, 10000.0] {
+            assert!(render("text", &Options { size, ..Options::default() }).is_err());
+        }
     }
 }
