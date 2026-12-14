@@ -96,6 +96,10 @@ impl Renderer {
         db.load_font_data(include_bytes!("../../assets/fonts/NotoSansMono.ttf").to_vec());
         db.load_font_data(include_bytes!("../../assets/fonts/NotoSans.ttf").to_vec());
         db.load_font_data(include_bytes!("../../assets/fonts/NotoEmoji.ttf").to_vec());
+        // Symboles non-emoji (flèches, maths, braille, dominos…) : choisis
+        // automatiquement par le repli de cosmic-text quand Noto Sans manque.
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSansSymbols.ttf").to_vec());
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSansSymbols2.ttf").to_vec());
         db.set_sans_serif_family("Noto Sans");
         Self { fonts: FontSystem::new_with_locale_and_db("fr-FR".into(), db), cache: SwashCache::new() }
     }
@@ -327,6 +331,20 @@ mod tests {
         assert!(count(&render_at("👨‍👩‍👧", &Options::default())) > 20);
         assert!(!is_emoji("1"));
         assert!(is_emoji("1️⃣"));
+    }
+
+    #[test]
+    fn non_emoji_symbols_fall_back_to_the_symbols_fonts() {
+        // Deux glyphes distincts (Noto Sans Symbols et 2) : des tofu seraient identiques.
+        let arrow = render_at("←", &Options::default());
+        let sum = render_at("∑", &Options::default());
+        let braille = render_at("⠞", &Options::default());
+        assert!(count(&arrow) > 20);
+        assert_ne!(arrow, sum);
+        assert_ne!(arrow, braille);
+        for symbol in ["↻", "⌘", "⏚", "⚅", "♢", "⟳"] {
+            assert!(count(&render_at(symbol, &Options::default())) > 20, "{symbol}");
+        }
     }
 
     #[test]

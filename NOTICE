@@ -39,8 +39,11 @@ rendered to src/blocks/chess-pieces.png from a subset in assets/fonts/:
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
 Licensed under the SIL Open Font License, Version 1.1 (assets/fonts/OFL.txt).
 
-Printr includes the Noto Sans Mono, Noto Sans and Noto Emoji fonts. Noto Sans
-Mono and Noto Sans: copyright 2022 The Noto Project Authors. Noto Emoji:
-copyright 2013 Google LLC. Licensed under the SIL Open Font License, Version 1.1
-(assets/fonts/OFL-NotoSansMono.txt, assets/fonts/OFL-NotoSans.txt and
-assets/fonts/OFL-NotoEmoji.txt).
+Printr includes the Noto Sans Mono, Noto Sans, Noto Emoji, Noto Sans Symbols
+and Noto Sans Symbols 2 fonts. Noto Sans Mono and Noto Sans: copyright 2022 The
+Noto Project Authors. Noto Emoji: copyright 2013 Google LLC. Noto Sans Symbols
+and Noto Sans Symbols 2: copyright 2022 The Noto Project Authors
+(https://github.com/notofonts/symbols). All licensed under the SIL Open Font
+License, Version 1.1 (assets/fonts/OFL-NotoSansMono.txt, assets/fonts/OFL-NotoSans.txt,
+assets/fonts/OFL-NotoEmoji.txt, assets/fonts/OFL-NotoSansSymbols.txt and
+assets/fonts/OFL-NotoSansSymbols2.txt).

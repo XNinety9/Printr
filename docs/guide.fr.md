@@ -156,7 +156,8 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 
 Les tailles natives sont entières et à chasse fixe ; elles ne prennent pas en charge les émojis.
 À partir de `40`, `mono: true` choisit Noto Sans Mono au lieu de Noto Sans proportionnelle.
-Les polices ne contiennent pas nécessairement tous les émojis : à vérifier dans l'aperçu.
+Les polices Noto (avec émojis et symboles) sont embarquées dans Printr : l'aperçu
+de l'appli, lui, utilise les polices du navigateur et peut différer du rendu imprimé.
 
 À l'ouverture dans l'éditeur, l'ancien champ `small: true` devient `size: 0` et le champ `small`
 est retiré.

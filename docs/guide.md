@@ -155,8 +155,9 @@ an error, so typos get caught.
 | `40` and above | Noto image; font size in printer dots (`40`: large, `60`: huge) |
 
 Native sizes are integers and monospaced; they do not support emoji. From `40`, `mono: true`
-selects Noto Sans Mono instead of proportional Noto Sans. The fonts may not contain every emoji,
-so check the preview.
+selects Noto Sans Mono instead of proportional Noto Sans. The Noto fonts (emoji and symbols
+included) are embedded in Printr; the app preview uses the browser's own fonts and may
+differ from the printed output.
 
 When opening a ticket, the editor converts `small: true` to `size: 0` and removes the `small` field.
 
