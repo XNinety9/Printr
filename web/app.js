@@ -2163,7 +2163,7 @@ function Message({ me, onSaved }) {
     if (picto) blocks.push({ type: 'picto', shape: picto, size: 'moyen', count: 1 });
     if (title.trim()) blocks.push({ type: 'title', text: title.trim(), size: 2 });
     if (photo) blocks.push({ type: 'image', upload: photo, dither: true });
-    if (text.trim()) blocks.push({ type: 'text', text: text.trim(), align: 'center' });
+    if (text.trim()) blocks.push({ type: 'text', text: text.trim(), size: 40, align: 'center' });
     if (signature.trim()) blocks.push({ type: 'text', text: `- ${signature.trim()}`, align: 'right', bold: true });
     blocks.push({ type: 'date' });
     return { cut: true, spacing: 1, blocks };
