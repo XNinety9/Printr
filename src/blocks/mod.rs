@@ -1253,9 +1253,9 @@ mod tests {
     fn cut_block_comes_after_spacing_and_starts_next_piece_at_top() {
         let t: Ticket = serde_json::from_str(
             r#"{"spacing": 2, "blocks": [
-                {"type": "title", "text": "avant"},
+                {"type": "text", "text": "avant"},
                 {"type": "coupe"},
-                {"type": "title", "text": "après"}
+                {"type": "text", "text": "après"}
             ]}"#,
         )
         .unwrap();

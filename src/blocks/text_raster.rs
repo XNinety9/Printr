@@ -1,11 +1,7 @@
 //! Rendu de texte Unicode en image.
 //!
 //! Le texte est façonné avec les polices Noto (Sans ou Sans Mono, plus Noto
-//! Emoji pour les emoji) puis dessiné en noir et blanc. Les tailles sont
-//! calées sur la police mono : son avance vaut 0,6 em, donc une em de 20 px
-//! donne une avance de 12 dots, la cellule de la police A de l'imprimante —
-//! le texte mono occupe alors exactement le même nombre de colonnes que le
-//! texte natif (`doc::Style::columns`).
+//! Emoji pour les emoji) puis dessiné en noir et blanc.
 
 use std::sync::{Mutex, OnceLock};
 

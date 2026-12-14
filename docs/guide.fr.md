@@ -156,14 +156,10 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 
 Les tailles natives sont entières et à chasse fixe ; elles ne prennent pas en charge les émojis.
 À partir de `40`, `mono: true` choisit Noto Sans Mono au lieu de Noto Sans proportionnelle.
-L'aperçu reproduit l'image raster ; pour la police native, il est approximatif. Les polices ne
-contiennent pas nécessairement tous les émojis : vérifie l'aperçu. En raster, `reverse` inverse toute
-la largeur du papier ; en natif, il inverse le texte.
+Les polices ne contiennent pas nécessairement tous les émojis : à vérifier dans l'aperçu.
 
 À l'ouverture dans l'éditeur, l'ancien champ `small: true` devient `size: 0` et le champ `small`
-est retiré ; la conversion est enregistrée à la sauvegarde. Les autres tailles restent inchangées.
-L'impression directe et la planification ne convertissent pas les tickets : remplacer `small: true`
-par `size: 0` et retirer `small: false` dans les tickets utilisés par la CLI, l'API ou MQTT.
+est retiré.
 
 Chaque bloc a son exemple dans [`docs/exemples/`](exemples/) : le ticket JSON et son rendu,
 régénérés par `docs/exemples/generer.sh` (données fictives). Ils sont tous présentés, en images,

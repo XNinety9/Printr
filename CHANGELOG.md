@@ -14,12 +14,9 @@ Koenig, Tolbert Lanston…
 
 ### Added
 - **Emoji in text**: sizes of 40 dots or more render as an image using embedded Noto Sans, Noto Sans
-  Mono and monochrome Noto Emoji fonts. The preview reproduces the printed image; `mono` selects the
-  monospaced font. Smaller sizes use the printer's native font. `size: 0` selects the small native
-  font and 1–39 set the native magnification (capped at ×8). The editor converts the old `small`
-  flag when a ticket is opened and saves the conversion only when the ticket is saved; direct and
-  scheduled printing require old tickets using `small` to be updated. In raster, underline and reverse
-  are drawn in the image, and `reverse` inverts the full paper width.
+  Mono and monochrome Noto Emoji fonts; `mono` selects the monospaced font. Smaller sizes use the
+  printer's native font. `size: 0` selects the small native font and 1–39 set the native magnification
+  (capped at ×8). The editor converts the old `small` flag.
 - **Preview at native resolution**: the preview paper is displayed at 1 dot = 1 pixel when the screen
   allows (adapts on small screens); clicking the preview opens it full size.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also

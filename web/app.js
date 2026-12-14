@@ -256,7 +256,7 @@ const BLOCKS = [
   },
   {
     type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un message libre, avec des émojis en grande taille', 'A free message, with emoji in large sizes'),
-    defaults: { text: '', mono: false, size: 1, align: 'left' },
+    defaults: { text: '', size: 1, align: 'left' },
     fields: [
       { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux…', 'Write whatever you like…') },
       { key: 'size', label: T('Taille', 'Size'), kind: 'text-size' },
