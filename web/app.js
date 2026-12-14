@@ -255,16 +255,16 @@ const BLOCKS = [
     summary: (b) => b.text,
   },
   {
-    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un paragraphe libre', 'A free paragraph'),
-    defaults: { text: '', align: 'left' },
+    type: 'text', label: T('Texte', 'Text'), emoji: '📝', group: G.layout, desc: T('Un message libre, avec des émojis en grande taille', 'A free message, with emoji in large sizes'),
+    defaults: { text: '', size: 1, align: 'left' },
     fields: [
       { key: 'text', label: T('Texte', 'Text'), kind: 'textarea', placeholder: T('Écris ce que tu veux…', 'Write whatever you like…') },
+      { key: 'size', label: T('Taille', 'Size'), kind: 'text-size' },
+      { key: 'mono', label: T('Police à chasse fixe', 'Monospaced font'), kind: 'toggle', when: (b) => b.size >= 40 },
       { key: 'align', label: T('Alignement', 'Alignment'), kind: 'segmented', options: [['left', T('Gauche', 'Left')], ['center', T('Centré', 'Centered')], ['right', T('Droite', 'Right')]] },
-      { key: 'size', label: T('Taille', 'Size'), kind: 'segmented', options: [[1, T('Normale', 'Normal')], [2, T('Grande', 'Large')], [3, T('Énorme', 'Huge')]] },
       { key: 'bold', label: T('Gras', 'Bold'), kind: 'toggle' },
       { key: 'underline', label: T('Souligné', 'Underline'), kind: 'toggle' },
       { key: 'reverse', label: T('Inversé (blanc sur noir)', 'Inverted (white on black)'), kind: 'toggle' },
-      { key: 'small', label: T('Petite police', 'Small font'), kind: 'toggle' },
     ],
     summary: (b) => b.text || T('Vide', 'Empty'),
   },
@@ -871,6 +871,19 @@ const templateBlocks = (tpl) => tpl.blocks.filter(([type]) => offered(BLOCK[type
 
 const emptyComposer = () => ({ id: null, name: '', icon: '🧾', shared: false, schedules: [], cut: true, spacing: 1, blocks: [] });
 
+// L'ancien champ small est converti à l'ouverture dans l'éditeur uniquement.
+const migrateTextBlock = (data) => {
+  if (data.type !== 'text') return data;
+  const d = { ...data };
+  if (d.small) d.size = 0;
+  delete d.small;
+  return d;
+};
+const migrateComposer = (state) => ({
+  ...state,
+  blocks: state.blocks.map((block) => ({ ...block, data: migrateTextBlock(block.data) })),
+});
+
 function composerFromPreset(preset, copy = false) {
   const t = preset.ticket || {};
   return {
@@ -881,7 +894,7 @@ function composerFromPreset(preset, copy = false) {
     schedules: copy ? [] : clone(preset.schedules || []),
     cut: t.cut ?? true,
     spacing: t.spacing ?? 1,
-    blocks: (t.blocks || []).map((data) => ({ uid: uid(), open: false, data: { ...clone(BLOCK[data.type]?.defaults || {}), ...data } })),
+    blocks: (t.blocks || []).map((data) => ({ uid: uid(), open: false, data: migrateTextBlock({ ...clone(BLOCK[data.type]?.defaults || {}), ...data }) })),
   };
 }
 
@@ -1214,6 +1227,18 @@ function FieldInput({ field, value, onChange }) {
       </select>`;
     case 'segmented':
       return html`<${Segmented} options=${field.options} value=${value} onChange=${onChange} />`;
+    case 'text-size': {
+      const options = [[0, T('Petite', 'Small')], [1, T('Normale', 'Normal')], [40, T('Grande', 'Large')], [60, T('Énorme', 'Huge')]];
+      if (!options.some(([v]) => v === value)) {
+        const label = value < 40
+          ? (value <= 8 ? `Native ×${value}` : T(`Native ×8 (taille ${value})`, `Native ×8 (size ${value})`))
+          : T(`${value} points`, `${value} dots`);
+        options.push([value, label]);
+      }
+      return html`<${Segmented} options=${options} value=${value} onChange=${onChange} />
+        ${value < 40 && html`<span class="help">${T('Les émojis nécessitent une grande taille.', 'Emoji require a large size.')}
+          <button type="button" class="text-size-action" onClick=${() => onChange(40)}>${T('Passer en grande taille', 'Use large size')}</button></span>`}`;
+    }
     case 'multi':
       return html`<${Multi} options=${field.options} value=${value} onChange=${onChange} />`;
     case 'icons':
@@ -1295,7 +1320,7 @@ function Paper({ preview, loading }) {
       ${loading ? html`<${Spinner} />` : T('Ajoute des blocs pour voir ton ticket ici.', 'Add blocks to see your ticket here.')}</div></div></div>`;
   }
   const dots = preview.paper_dots || 512;
-  return html`<div class="paper-wrap"><div class="paper ${loading ? 'loading' : ''}" style=${{ '--cols': dots / 12 }}>
+  return html`<div class="paper-wrap" style=${{ '--dots': dots }}><div class="paper ${loading ? 'loading' : ''}" style=${{ '--cols': dots / 12 }}>
     ${preview.ops.length === 0 && html`<div class="paper-empty">${T('Ton ticket est vide.', 'Your ticket is empty.')}</div>`}
     ${preview.ops.map((op, i) => {
       if (op.t === 'cut') return html`<div class="cut" key=${i} role="separator" aria-label=${T('Coupe', 'Cut')}><${Icon} name="scissors" /></div>`;
@@ -1575,7 +1600,7 @@ const KEYWORDS = {
   birthdays: 'anniversaires birthdays age fete party famille family compte a rebours countdown',
   chess: 'echecs chess probleme puzzle lichess mat checkmate echiquier board strategie',
   chores: 'taches menageres chores menage housework corvees rotation famille family planning',
-  title: 'titre title gros big', text: 'texte text paragraphe paragraph message', date: 'date jour day calendrier',
+  title: 'titre title gros big', text: 'texte text emoji emoticone paragraphe paragraph message', date: 'date jour day calendrier',
   separator: 'separateur separator ligne line trait', feed: 'espace space blanc vide blank', cut: 'coupe cut couper ciseaux scissors morceau piece',
   image: 'image photo picture', qr: 'qr code lien link url', picto: 'pictogramme pictogram coeur heart etoile star dessin drawing',
   weather: 'meteo weather pluie rain temps soleil sun temperature', barnum: 'horoscope astrologie astrology signe sign zodiaque ciel sky',
@@ -2003,7 +2028,7 @@ function TicketConfigSheet({ ticket, label, onClose }) {
 }
 
 function Composer({ initial, onSaved, admin }) {
-  const [state, setState] = useState(initial);
+  const [state, setState] = useState(() => migrateComposer(initial));
   // Catalogue ouvert : `{ at }` = position d'insertion (à la fin si absente).
   const [catalog, setCatalog] = useState(null);
   const [saveSheet, setSaveSheet] = useState(null);
@@ -2014,7 +2039,7 @@ function Composer({ initial, onSaved, admin }) {
   const ticket = useMemo(() => toTicket(state), [state]);
   const { preview, loading } = usePreview(ticket);
 
-  useEffect(() => setState(initial), [initial]);
+  useEffect(() => setState(migrateComposer(initial)), [initial]);
   // Brouillon gardé localement tant qu'il n'est pas enregistré.
   useEffect(() => { if (!state.id) store.set('printr.draft', state); }, [state]);
 
@@ -2061,7 +2086,7 @@ function Composer({ initial, onSaved, admin }) {
   };
 
   return html`<div class="page">
-    <div class="composer">
+    <div class="composer" style=${{ '--dots': preview?.paper_dots || 512 }}>
       <div>
         ${state.id && html`<div class="row" style="margin:0 2px 14px">
           <span style="font-size:26px">${state.icon}</span>
@@ -2103,12 +2128,17 @@ function Composer({ initial, onSaved, admin }) {
           <button class="btn primary" disabled=${printing || !state.blocks.length} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name="printer" />`} ${T('Imprimer', 'Print')}</button>
         </div>
       </div>
-      <aside class="preview-col"><${Paper} preview=${preview} loading=${loading} /><${PaperMeta} preview=${preview} /></aside>
+      <aside class="preview-col">
+        <div class="preview-zoom" role="button" tabIndex="0" aria-label=${T('Voir taille réelle', 'View full size')} title=${T('Clique pour la taille réelle (1 point = 1 pixel)', 'Click for full size (1 dot = 1 pixel)')} onClick=${() => setMobilePreview(true)} onKeyDown=${(e) => e.key === 'Enter' && setMobilePreview(true)}>
+          <${Paper} preview=${preview} loading=${loading} />
+        </div>
+        <${PaperMeta} preview=${preview} />
+      </aside>
     </div>
     ${catalog && html`<${Catalog} onPick=${(type) => add(type, catalog.at)} onClose=${() => setCatalog(null)} />`}
     ${configSheet && html`<${TicketConfigSheet} ticket=${ticket} label=${state.name} onClose=${() => setConfigSheet(false)} />`}
     ${saveSheet && html`<${SaveSheet} state=${state} focusSchedule=${saveSheet.focusSchedule} onSave=${persist} onClose=${() => setSaveSheet(null)} />`}
-    ${mobilePreview && html`<${Sheet} title=${T('Aperçu', 'Preview')} onClose=${() => setMobilePreview(false)} footer=${html`
+    ${mobilePreview && html`<${Sheet} wide title=${T('Aperçu', 'Preview')} onClose=${() => setMobilePreview(false)} footer=${html`
       <button class="btn primary grow" disabled=${printing} onClick=${print}>${printing ? html`<${Spinner} />` : html`<${Icon} name="printer" />`} ${T('Imprimer', 'Print')}</button>`}>
       <${Paper} preview=${preview} loading=${loading} /><${PaperMeta} preview=${preview} /></${Sheet}>`}
   </div>`;
@@ -2133,7 +2163,7 @@ function Message({ me, onSaved }) {
     if (picto) blocks.push({ type: 'picto', shape: picto, size: 'moyen', count: 1 });
     if (title.trim()) blocks.push({ type: 'title', text: title.trim(), size: 2 });
     if (photo) blocks.push({ type: 'image', upload: photo, dither: true });
-    if (text.trim()) blocks.push({ type: 'text', text: text.trim(), align: 'center' });
+    if (text.trim()) blocks.push({ type: 'text', text: text.trim(), size: 40, align: 'center' });
     if (signature.trim()) blocks.push({ type: 'text', text: `- ${signature.trim()}`, align: 'right', bold: true });
     blocks.push({ type: 'date' });
     return { cut: true, spacing: 1, blocks };
@@ -2151,7 +2181,7 @@ function Message({ me, onSaved }) {
     } catch (e) { toast(e.message, 'error'); } finally { setPrinting(false); }
   };
 
-  return html`<div class="page"><div class="composer">
+  return html`<div class="page"><div class="composer" style=${{ '--dots': preview?.paper_dots || 512 }}>
     <div class="message">
       <${Field} label=${T('Une photo ?', 'A photo?')}><${PhotoField} value=${photo} onChange=${setPhoto} /></${Field}>
       <${Field} label=${T('Un dessin ?', 'A drawing?')}><div class="pictos">

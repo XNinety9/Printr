@@ -90,7 +90,7 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 | Bloc | Paramètres (défaut) | Notes |
 | --- | --- | --- |
 | `title` | `text`, `size` (2) | Gras, centré, agrandi |
-| `text` | `text`, `bold`, `underline`, `reverse`, `small`, `size` (1), `align` (`left`/`center`/`right`) | Coupé aux mots |
+| `text` | `text`, `size` (1), `mono` (false), `bold`, `underline`, `reverse`, `align` (`left`/`center`/`right`) | Coupé aux mots ; police native ou image avec émojis selon la taille, voir ci-dessous |
 | `separator` | `style` (`-`) | Un caractère répété : `-`, `=`, `═`, `─`, `·`… |
 | `date` | `offset` (jours, par ex. 1 pour demain), `date` (`AAAA-MM-JJ`) | « Mercredi 7 octobre 2026 » ; aujourd'hui par défaut, ou un autre jour, pour préparer des tickets à l'avance |
 | `feed` | `lines` (1) | Espace vertical |
@@ -144,6 +144,23 @@ Un paramètre inconnu est une erreur, pour repérer les fautes de frappe.
 | `chores` (ou `taches`) | `tasks`, `people`, `period` (`week`/`day`, ou `semaine`/`jour`) | Qui fait quoi : les tâches tournent entre les personnes chaque semaine (ou chaque jour), d'après la date |
 | `wifi` | `ssid`, `password`, `security` (`wpa`/`wep`/`none`), `hidden`, `show_password` (true) | QR code qui connecte directement au réseau |
 | `monthly_report` (ou `bilan`) | `month` (`AAAA-MM`, mois en cours par défaut) | Bilan façon ticket de caisse, tiré de l'historique de l'appli |
+
+**Tailles du bloc texte** :
+
+| `size` | Rendu |
+| --- | --- |
+| `0` | Petite police native de l'imprimante |
+| `1` à `8` | Police native normale, agrandie de ×1 à ×8 |
+| `9` à `39` | Police native, limitée à ×8 |
+| `40` et plus | Image Noto ; taille de police en points de l'imprimante (`40` : grande, `60` : énorme) |
+
+Les tailles natives sont entières et à chasse fixe ; elles ne prennent pas en charge les émojis.
+À partir de `40`, `mono: true` choisit Noto Sans Mono au lieu de Noto Sans proportionnelle.
+Les polices Noto (avec émojis et symboles) sont embarquées dans Printr : l'aperçu
+de l'appli, lui, utilise les polices du navigateur et peut différer du rendu imprimé.
+
+À l'ouverture dans l'éditeur, l'ancien champ `small: true` devient `size: 0` et le champ `small`
+est retiré.
 
 Chaque bloc a son exemple dans [`docs/exemples/`](exemples/) : le ticket JSON et son rendu,
 régénérés par `docs/exemples/generer.sh` (données fictives). Ils sont tous présentés, en images,

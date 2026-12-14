@@ -1,0 +1,394 @@
+//! Rendu de texte Unicode en image.
+//!
+//! Le texte est façonné avec les polices Noto (Sans ou Sans Mono, plus Noto
+//! Emoji pour les emoji) puis dessiné en noir et blanc.
+
+use std::sync::{Mutex, OnceLock};
+
+use anyhow::{Result, ensure};
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, fontdb};
+use image::{GrayImage, Luma};
+use serde::Deserialize;
+use unicode_properties::UnicodeEmoji;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::{doc::Align, i18n, raster};
+
+const MAX_TEXT_BYTES: usize = 4096;
+const MAX_HEIGHT: u32 = 10000;
+
+/// Graisse Noto, numérique ou raccourci « bold » (700).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TextWeight {
+    Number(u16),
+    Named(Bold),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bold {
+    Bold,
+}
+
+impl TextWeight {
+    fn value(self) -> u16 {
+        match self {
+            Self::Number(value) => value,
+            Self::Named(Bold::Bold) => 700,
+        }
+    }
+}
+
+impl Default for TextWeight {
+    fn default() -> Self {
+        Self::Number(400)
+    }
+}
+
+fn default_size() -> f32 {
+    40.0
+}
+
+/// Options de rendu, partagées par le bloc texte et par tout bloc
+/// qui préfère la police Noto à la police de l'imprimante.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Options {
+    /// Police à chasse fixe plutôt que proportionnelle.
+    #[serde(default)]
+    pub mono: bool,
+    /// Taille de l'em en points de l'imprimante, indépendamment du bloc texte.
+    #[serde(default = "default_size")]
+    pub size: f32,
+    #[serde(default)]
+    pub weight: TextWeight,
+    #[serde(default)]
+    pub underline: bool,
+    /// Blanc sur noir, sur toute la largeur du papier (contrairement au natif,
+    /// qui n'inverse que la largeur du texte).
+    #[serde(default)]
+    pub reverse: bool,
+    #[serde(default)]
+    pub align: Align,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            mono: false,
+            size: default_size(),
+            weight: TextWeight::default(),
+            underline: false,
+            reverse: false,
+            align: Align::Left,
+        }
+    }
+}
+
+struct Renderer {
+    fonts: FontSystem,
+    cache: SwashCache,
+}
+
+impl Renderer {
+    fn new() -> Self {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSansMono.ttf").to_vec());
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSans.ttf").to_vec());
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoEmoji.ttf").to_vec());
+        // Symboles non-emoji (flèches, maths, braille, dominos…) : choisis
+        // automatiquement par le repli de cosmic-text quand Noto Sans manque.
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSansSymbols.ttf").to_vec());
+        db.load_font_data(include_bytes!("../../assets/fonts/NotoSansSymbols2.ttf").to_vec());
+        db.set_sans_serif_family("Noto Sans");
+        Self { fonts: FontSystem::new_with_locale_and_db("fr-FR".into(), db), cache: SwashCache::new() }
+    }
+}
+
+fn renderer() -> &'static Mutex<Renderer> {
+    static RENDERER: OnceLock<Mutex<Renderer>> = OnceLock::new();
+    RENDERER.get_or_init(|| Mutex::new(Renderer::new()))
+}
+
+fn is_emoji(grapheme: &str) -> bool {
+    if grapheme.contains('\u{fe0e}') {
+        return false;
+    }
+    let Some(first) = grapheme.chars().next() else { return false };
+    // Les chiffres, # et * sont des composants emoji mais restent du texte seuls.
+    first.is_emoji_char() && (!first.is_ascii() || grapheme.contains('\u{20e3}') || grapheme.contains('\u{fe0f}'))
+}
+
+fn put_black(image: &mut GrayImage, x: i32, y: i32) {
+    if x >= 0 && y >= 0 && (x as u32) < image.width() && (y as u32) < image.height() {
+        image.put_pixel(x as u32, y as u32, Luma([0]));
+    }
+}
+
+/// Facteur de suréchantillonnage : le texte est rastérisé à ×4 puis réduit par
+/// moyenne avant le seuil noir/blanc.
+const SCALE: u32 = 4;
+/// Seuil de couverture moyenne (0-255) au-delà duquel un point est noir :
+/// plus bas = plus gras, plus haut = plus fin.
+const THRESHOLD: u32 = 128;
+
+/// Rend le texte en image b/n sur toute la largeur du papier, ou None s'il est vide.
+pub fn render(text: &str, options: &Options) -> Result<Option<GrayImage>> {
+    ensure!(text.len() <= MAX_TEXT_BYTES, "{}", i18n::t("texte trop long", "text is too long"));
+    if text.is_empty() {
+        return Ok(None);
+    }
+
+    ensure!(
+        options.size.is_finite() && options.size > 0.0,
+        "{}",
+        i18n::t("taille de texte invalide", "invalid text size")
+    );
+    ensure!(
+        options.size * 1.5 <= MAX_HEIGHT as f32,
+        "{}",
+        i18n::t("texte trop long à imprimer", "text is too long to print")
+    );
+    let em = options.size * SCALE as f32;
+    let mut renderer = renderer().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Renderer { fonts, cache } = &mut *renderer;
+    if cache.image_cache.len() > 4096 {
+        cache.image_cache.clear();
+    }
+    let line_height = (em * 1.5).ceil();
+    let mut buffer = Buffer::new(fonts, Metrics::new(em, line_height));
+    buffer.set_size(Some((raster::paper_dots() * SCALE) as f32), None);
+
+    let weight = Weight(options.weight.value());
+    let body = Family::Name(if options.mono { "Noto Sans Mono" } else { "Noto Sans" });
+    let normal = Attrs::new().family(body).weight(weight);
+    let emoji = Attrs::new().family(Family::Name("Noto Emoji")).weight(weight);
+    // VS16 est facultatif : Noto Emoji est déjà en présentation emoji, et le sélecteur
+    // ne doit pas changer le rendu (VS15, présentation texte, reste du côté du texte).
+    let spans = text.graphemes(true).map(|g| {
+        let g = g.strip_suffix('\u{fe0f}').unwrap_or(g);
+        if is_emoji(g) { (g, emoji.clone()) } else { (g, normal.clone()) }
+    });
+    let alignment = match options.align {
+        Align::Left => cosmic_text::Align::Left,
+        Align::Center => cosmic_text::Align::Center,
+        Align::Right => cosmic_text::Align::Right,
+    };
+    buffer.set_rich_text(spans, &normal, Shaping::Advanced, Some(alignment));
+    buffer.shape_until_scroll(fonts, false);
+
+    let height = buffer.layout_runs().map(|run| (run.line_top + run.line_height).ceil() as u32).max().unwrap_or(0);
+    let width = raster::paper_dots() * SCALE;
+    ensure!(height / SCALE <= MAX_HEIGHT, "{}", i18n::t("texte trop long à imprimer", "text is too long to print"));
+    if height == 0 {
+        return Ok(None);
+    }
+    // Couverture grise à ×4 : on accumule l'alpha sans seuil, la décision
+    // noir/blanc est prise après réduction, éclairée par 16 sous-échantillons.
+    let mut coverage = GrayImage::from_pixel(width, height, Luma([0]));
+    let mut lines = Vec::new();
+    for run in buffer.layout_runs() {
+        let band = (run.line_top / SCALE as f32).round() as u32
+            ..((run.line_top + run.line_height) / SCALE as f32).ceil() as u32;
+        let mut ink: Option<(i32, i32)> = None;
+        for glyph in run.glyphs {
+            let physical = glyph.physical((0., 0.), 1.);
+            let x = physical.x;
+            let y = run.line_y as i32 + physical.y;
+            cache.with_pixels(fonts, physical.cache_key, Color::rgb(0, 0, 0), |dx, dy, color| {
+                if color.a() >= 128 {
+                    let px = x + dx;
+                    let range = ink.get_or_insert((px, px));
+                    range.0 = range.0.min(px);
+                    range.1 = range.1.max(px);
+                    if let Some(p) = coverage.get_pixel_mut_checked(px.max(0) as u32, (y + dy).max(0) as u32) {
+                        p.0[0] = p.0[0].max(color.a());
+                    }
+                }
+            });
+        }
+        let Some((min_x, max_x)) = ink else { continue };
+        lines.push((min_x, max_x, band, run.line_y));
+    }
+
+    // Réduction S×S par moyenne, puis seuil : règle majoritaire des 16 sous-pixels.
+    let dots = raster::paper_dots();
+    let height = (height / SCALE).max(1);
+    let mut image = GrayImage::from_pixel(dots, height, Luma([255]));
+    for y in 0..height {
+        for x in 0..dots {
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for sy in 0..SCALE {
+                for sx in 0..SCALE {
+                    if let Some(p) = coverage.get_pixel_checked(x * SCALE + sx, y * SCALE + sy) {
+                        sum += p.0[0] as u32;
+                        count += 1;
+                    }
+                }
+            }
+            if sum >= THRESHOLD * count {
+                image.put_pixel(x, y, Luma([0]));
+            }
+        }
+    }
+    for (min_x, max_x, band, baseline) in lines {
+        let min_x = min_x.div_euclid(SCALE as i32).max(0);
+        let max_x = max_x.div_euclid(SCALE as i32).min(dots as i32 - 1);
+        // Souligné : métriques des polices Noto (table post), sous la ligne de base.
+        if options.underline {
+            let y = baseline / SCALE as f32 + options.size * 0.1;
+            let thickness = (options.size * 0.05).ceil().max(1.) as i32;
+            for dy in 0..thickness {
+                for x in min_x..=max_x {
+                    put_black(&mut image, x, y as i32 + dy);
+                }
+            }
+        }
+        // Inversé : bande pleine largeur du papier, contrairement au natif.
+        if options.reverse {
+            for y in band.start..band.end.min(height) {
+                for x in 0..dots {
+                    let pixel = image.get_pixel_mut(x, y);
+                    pixel.0[0] = 255 - pixel.0[0];
+                }
+            }
+        }
+    }
+    Ok(Some(image))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render_at(text: &str, options: &Options) -> GrayImage {
+        render(text, options).unwrap().unwrap()
+    }
+
+    fn count(img: &GrayImage) -> usize {
+        img.pixels().filter(|p| p.0[0] == 0).count()
+    }
+
+    fn bounds_x(img: &GrayImage) -> (u32, u32) {
+        let mut xs = img.enumerate_pixels().filter_map(|(x, _, p)| (p.0[0] == 0).then_some(x));
+        let first = xs.next().expect("image vide");
+        xs.fold((first, first), |(min, max), x| (min.min(x), max.max(x)))
+    }
+
+    #[test]
+    fn arbitrary_sizes_wrap_and_align() {
+        for size in [15.0, 20.0, 21.5, 40.0, 60.0] {
+            let options = Options { size, ..Options::default() };
+            let img = render_at("Été 😊 et 🦊", &options);
+            assert_eq!(img.width(), raster::paper_dots());
+            assert!(img.pixels().all(|p| p.0[0] == 0 || p.0[0] == 255));
+            assert!(count(&img) > 0);
+            assert!(img.height() as f32 >= size);
+        }
+        let left = render_at("Salut 😊", &Options::default());
+        let center = render_at("Salut 😊", &Options { align: Align::Center, ..Options::default() });
+        let right = render_at("Salut 😊", &Options { align: Align::Right, ..Options::default() });
+        assert!(bounds_x(&left).0 < bounds_x(&center).0 && bounds_x(&center).0 < bounds_x(&right).0);
+        assert!(render_at(&"Bonjour 😊 ".repeat(20), &Options::default()).height() > left.height());
+        assert!(render_at("Bonjour\n\n😊", &Options::default()).height() >= left.height() * 3);
+    }
+
+    #[test]
+    fn mono_columns_match_the_printer_font_at_20_dots() {
+        let options = Options { mono: true, size: 20.0, ..Options::default() };
+        let columns = raster::paper_dots() as usize / 12;
+        assert_eq!(render_at(&"M".repeat(columns), &options).height(), 30);
+        assert_eq!(render_at(&"M".repeat(columns + 1), &options).height(), 60);
+    }
+
+    #[test]
+    fn weight_and_styles_change_the_render() {
+        let plain = render_at("Salut", &Options::default());
+        let bold = render_at("Salut", &Options { weight: TextWeight::Named(Bold::Bold), ..Options::default() });
+        assert_ne!(plain, bold);
+        assert_eq!(bold, render_at("Salut", &Options { weight: TextWeight::Number(700), ..Options::default() }));
+        assert_ne!(plain, render_at("Salut", &Options { weight: TextWeight::Number(200), ..Options::default() }));
+        assert!(count(&render_at("Salut", &Options { underline: true, ..Options::default() })) > count(&plain));
+        let reversed = render_at("Salut", &Options { reverse: true, ..Options::default() });
+        assert_eq!(count(&reversed), raster::paper_dots() as usize * reversed.height() as usize - count(&plain));
+        assert_ne!(plain, render_at("Salut", &Options { mono: true, ..Options::default() }));
+    }
+
+    #[test]
+    fn emoji_variants_and_fallback() {
+        let one = render_at("😀", &Options::default());
+        assert!(count(&one) > 20);
+        assert!(count(&render_at("😀 😀", &Options::default())) > count(&one) * 3 / 2);
+        for symbol in ["❤", "⚠", "♥", "☎", "⚙", "😀", "🔥", "📦", "🚚", "✅"] {
+            assert!(count(&render_at(symbol, &Options::default())) > 20, "{symbol}");
+            assert_eq!(
+                render_at(symbol, &Options::default()),
+                render_at(&format!("{symbol}\u{fe0f}"), &Options::default())
+            );
+        }
+        assert!(count(&render_at("👍🏽", &Options::default())) > 20);
+        assert!(count(&render_at("👨‍👩‍👧", &Options::default())) > 20);
+        assert!(!is_emoji("1"));
+        assert!(is_emoji("1️⃣"));
+    }
+
+    #[test]
+    fn non_emoji_symbols_fall_back_to_the_symbols_fonts() {
+        // Deux glyphes distincts (Noto Sans Symbols et 2) : des tofu seraient identiques.
+        let arrow = render_at("←", &Options::default());
+        let sum = render_at("∑", &Options::default());
+        let braille = render_at("⠞", &Options::default());
+        assert!(count(&arrow) > 20);
+        assert_ne!(arrow, sum);
+        assert_ne!(arrow, braille);
+        for symbol in ["↻", "⌘", "⏚", "⚅", "♢", "⟳"] {
+            assert!(count(&render_at(symbol, &Options::default())) > 20, "{symbol}");
+        }
+    }
+
+    #[test]
+    fn deserializes_raster_options_and_defaults() {
+        let default: Options = serde_json::from_str("{}").unwrap();
+        assert!(!default.mono);
+        assert_eq!(default.size, 40.0);
+        assert_eq!(default.weight.value(), 400);
+        assert!(!default.underline && !default.reverse);
+        assert_eq!(default.align, Align::Left);
+        let custom: Options = serde_json::from_str(r#"{"size": 12.5, "weight": "bold", "mono": true}"#).unwrap();
+        assert_eq!(custom.size, 12.5);
+        assert_eq!(custom.weight.value(), 700);
+        assert!(custom.mono);
+        let custom: Options = serde_json::from_str(r#"{"weight": 300}"#).unwrap();
+        assert_eq!(custom.weight.value(), 300);
+        assert!(serde_json::from_str::<Options>(r#"{"weight": "heavy"}"#).is_err());
+    }
+
+    #[test]
+    fn ticket_preview_uses_the_printed_image() {
+        let ticket: crate::blocks::Ticket = serde_json::from_str(
+            r#"{"blocks":[{"type":"text","text":"Salut 😊","mono":true,"size":40,"bold":true,"align":"center"}]}"#,
+        )
+        .unwrap();
+        let (doc, reports) = ticket.build(&crate::blocks::Ctx::web(false).for_preview(), &mut crate::blocks::Silent);
+        assert!(reports[0].error.is_none());
+        let preview = doc.to_json();
+        assert_eq!(preview["ops"][0]["t"], "image");
+        let src = preview["ops"][0]["src"].as_str().unwrap().strip_prefix("data:image/png;base64,").unwrap();
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.decode(src).unwrap();
+        let preview_image = image::load_from_memory(&png).unwrap().to_luma8();
+        let crate::doc::Op::Image(printed_image) = &doc.ops[0] else { panic!("image attendue") };
+        assert_eq!(&preview_image, printed_image);
+    }
+
+    #[test]
+    fn rejects_excessive_or_invalid_input() {
+        assert!(render("", &Options::default()).unwrap().is_none());
+        assert!(render(&"a".repeat(MAX_TEXT_BYTES + 1), &Options::default()).is_err());
+        assert!(render(&"\n".repeat(1000), &Options { size: 60.0, ..Options::default() }).is_err());
+        for size in [0.0, -1.0, f32::INFINITY, f32::NAN, 10000.0] {
+            assert!(render("text", &Options { size, ..Options::default() }).is_err());
+        }
+    }
+}

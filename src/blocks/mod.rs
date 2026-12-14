@@ -39,6 +39,7 @@ mod story;
 mod sudoku;
 mod sun;
 mod takuzu;
+mod text_raster;
 mod train_tracks;
 mod weather;
 mod weather_icon;
@@ -94,6 +95,9 @@ fn yes() -> bool {
 fn one() -> u8 {
     1
 }
+fn text_size() -> f32 {
+    1.0
+}
 fn two() -> u8 {
     2
 }
@@ -138,16 +142,17 @@ pub enum Block {
     },
     Text {
         text: String,
+        /// Police à chasse fixe pour le rendu raster.
+        #[serde(default)]
+        mono: bool,
+        #[serde(default = "text_size")]
+        size: f32,
         #[serde(default)]
         bold: bool,
         #[serde(default)]
         underline: bool,
         #[serde(default)]
         reverse: bool,
-        #[serde(default)]
-        small: bool,
-        #[serde(default = "one")]
-        size: u8,
         #[serde(default)]
         align: Align,
     },
@@ -881,16 +886,44 @@ impl Block {
             Block::Title { text, size } => {
                 doc.text(text, Style::default().bold().center().size(*size));
             }
-            Block::Text { text, bold, underline, reverse, small, size, align } => {
-                let style = Style {
-                    bold: *bold,
-                    underline: *underline,
-                    reverse: *reverse,
-                    small: *small,
-                    align: *align,
-                    ..Style::default()
-                };
-                doc.text(text, style.size(*size));
+            Block::Text { text, mono, size, bold, underline, reverse, align } => {
+                anyhow::ensure!(
+                    size.is_finite() && *size >= 0.0,
+                    "{}",
+                    i18n::t("taille de texte invalide", "invalid text size")
+                );
+                if *size < 40.0 {
+                    anyhow::ensure!(
+                        size.fract() == 0.0,
+                        "{}",
+                        i18n::t("taille native entière requise", "native size must be an integer")
+                    );
+                    let style = Style {
+                        bold: *bold,
+                        underline: *underline,
+                        reverse: *reverse,
+                        small: *size == 0.0,
+                        align: *align,
+                        ..Style::default()
+                    };
+                    doc.text(text, style.size((*size as u8).max(1)));
+                } else {
+                    let options = text_raster::Options {
+                        mono: *mono,
+                        size: *size,
+                        weight: if *bold {
+                            text_raster::TextWeight::Named(text_raster::Bold::Bold)
+                        } else {
+                            text_raster::TextWeight::default()
+                        },
+                        underline: *underline,
+                        reverse: *reverse,
+                        align: *align,
+                    };
+                    if let Some(image) = text_raster::render(text, &options)? {
+                        doc.image(image);
+                    }
+                }
             }
             Block::Glitch { seed } => doc = glitch::build(*seed),
             Block::Separator { style } => {
@@ -1391,5 +1424,34 @@ mod tests {
         let (doc, reports) = t.build(&Ctx::new(false).for_preview(), &mut Silent);
         assert_eq!(reports.iter().filter(|r| r.error.is_some()).count(), 8);
         assert!(doc.preview(false).contains("toujours là"));
+    }
+
+    #[test]
+    fn text_sizes_choose_native_or_raster_without_legacy_conversion() {
+        for (size, small, multiplier) in
+            [(0, true, 1), (1, false, 1), (2, false, 2), (3, false, 3), (8, false, 8), (9, false, 8), (39, false, 8)]
+        {
+            let ticket: Ticket = serde_json::from_str(&format!(
+                r#"{{"blocks":[{{"type":"text","text":"Test","size":{size},"mono":false}}]}}"#
+            ))
+            .unwrap();
+            let (doc, reports) = ticket.build(&Ctx::web(false).for_preview(), &mut Silent);
+            assert!(reports[0].error.is_none(), "size {size}: {:?}", reports[0].error);
+            let Op::Line { text, style } = &doc.ops[0] else { panic!("native line expected for size {size}") };
+            assert_eq!(text, "Test");
+            assert_eq!((style.small, style.size), (small, multiplier));
+        }
+        let default: Ticket = serde_json::from_str(r#"{"blocks":[{"type":"text","text":"Test"}]}"#).unwrap();
+        let (doc, _) = default.build(&Ctx::web(false).for_preview(), &mut Silent);
+        assert!(matches!(&doc.ops[0], Op::Line { style, .. } if !style.small && style.size == 1));
+        for size in [40.0, 40.5, 60.0] {
+            let ticket: Ticket =
+                serde_json::from_str(&format!(r#"{{"blocks":[{{"type":"text","text":"Salut 😊","size":{size}}}]}}"#))
+                    .unwrap();
+            let (doc, reports) = ticket.build(&Ctx::web(false).for_preview(), &mut Silent);
+            assert!(reports[0].error.is_none());
+            assert!(matches!(doc.ops[0], Op::Image(_)));
+        }
+        assert!(serde_json::from_str::<Ticket>(r#"{"blocks":[{"type":"text","text":"Test","small":true}]}"#).is_err());
     }
 }

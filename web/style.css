@@ -229,6 +229,7 @@ img { max-width: 100%; display: block; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field > label, .label { font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
 .field .help { font-size: 12.5px; color: var(--muted); }
+.text-size-action { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .input, select.input, textarea.input {
   width: 100%; min-height: 44px; padding: 10px 14px;
   border: 1.5px solid var(--line-strong); border-radius: var(--radius-sm);
@@ -332,7 +333,10 @@ select.input { appearance: none; padding-right: 38px;
 /* ---------- Composer ---------- */
 
 .composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+/* Sous 1500 px, la colonne d'aperçu reste compacte (le formulaire garde la place) ;
+   le papier taille réelle reste accessible au clic. Au-delà, elle s'élargit jusqu'au 1:1. */
 @media (min-width: 1100px) { .composer { grid-template-columns: minmax(0, 1fr) 380px; } }
+@media (min-width: 1500px) { .composer { grid-template-columns: minmax(0, 1fr) minmax(380px, calc(var(--dots, 512) / 0.87 * 1px)); } }
 .preview-col { display: none; position: sticky; top: 84px; }
 @media (min-width: 1100px) { .preview-col { display: block; } }
 
@@ -396,6 +400,8 @@ select.input { appearance: none; padding-right: 38px;
 }
 @media (min-width: 900px) { .actionbar { bottom: 18px; } }
 .actionbar .btn.primary { flex: 1; }
+/* Clic sur l'aperçu intégré : ouvre le papier taille réelle (1 point = 1 pixel). */
+.preview-zoom { cursor: zoom-in; }
 .preview-fab { display: inline-flex; }
 @media (min-width: 1100px) { .preview-fab { display: none; } }
 
@@ -457,7 +463,11 @@ textarea.input.code { font-family: var(--mono); font-size: 13px; line-height: 1.
 
 /* ---------- Aperçu : ruban de papier thermique ---------- */
 
-.paper-wrap { container-type: inline-size; width: 100%; max-width: 380px; margin: 0 auto; }
+/* Aperçu à l'échelle 1:1 quand l'écran le permet : la zone utile du papier fait
+   exactement paper_dots pixels, pour que les images (texte rendu, photos) soient
+   affichées pixel pour pixel. Les marges du papier (6,5 % de chaque côté) réduisent
+   la zone utile à 87 % de sa largeur, d'où la division. En dessous, il s'adapte. */
+.paper-wrap { container-type: inline-size; width: min(100%, calc(var(--dots, 512) / 0.87 * 1px)); margin: 0 auto; }
 .paper {
   --cols: 42;
   position: relative;

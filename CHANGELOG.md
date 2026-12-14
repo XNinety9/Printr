@@ -13,6 +13,12 @@ Koenig, Tolbert Lanston…
   'original', 'square', '3/4', '9/16'.
 
 ### Added
+- **Emoji and symbols in text**: sizes of 40 dots or more render as an image using embedded Noto Sans,
+  Noto Sans Mono, Noto Sans Symbols, Noto Sans Symbols 2 and monochrome Noto Emoji fonts; `mono` selects
+  the monospaced font. Smaller sizes use the printer's native font. `size: 0` selects the small native
+  font and 1–39 set the native magnification (capped at ×8). The editor converts the old `small` flag.
+- **Preview at native resolution**: the preview paper is displayed at 1 dot = 1 pixel when the screen
+  allows (adapts on small screens); clicking the preview opens it full size.
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
