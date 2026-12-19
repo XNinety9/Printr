@@ -9,6 +9,8 @@ Pierre-Simon Fournier, Johannes Gutenberg, Richard Hoe, Frederic Ives, Nicolas J
 Koenig, Tolbert Lanston…
 
 ## [Unreleased]
+- **rotating images** add a 'Rotate' button in the crop dialog of Photo block. Also update photo formats:
+  'original', 'square', '3/4', '9/16'.
 
 ### Added
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
@@ -22,6 +24,23 @@ Koenig, Tolbert Lanston…
   the usual one is level 2 (the default), level 1 is simpler with thicker lines, level 3 denser with
   finer lines. “All categories” and “all levels” draw at random, the same drawing for the same
   number. Existing tickets keep printing exactly the same mandala.
+- **`PRINTR_HEADER_STYLE=plain`** for printers that garble reversed text (section headers come out as an
+  unreadable black band), also set in the app (My account → Settings → Section headers): the title is
+  printed in bold over a rule, with no black band. Without the setting, nothing changes.
+
+### Changed
+- **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
+  scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
+
+### Fixed
+- **Mental math, anagram, categories, word search and glitch on 576-dot paper**
+  (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
+  follow the paper's column count. Nothing changes on 512-dot paper.
+
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
 
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 

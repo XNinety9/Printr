@@ -232,7 +232,11 @@ fn tls_config() -> Result<rustls::ClientConfig> {
             bail!("{}", tr!("aucun certificat PEM dans {path}", "no PEM certificate in {path}"));
         }
     }
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // ring plutôt qu'aws-lc-rs : pas de C à compiler pour le Raspberry Pi. rustls le déprécie faute
+    // d'échange de clés post-quantique, sans intérêt pour un broker MQTT de la maison.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth())
