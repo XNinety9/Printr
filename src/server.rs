@@ -946,10 +946,11 @@ fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Resu
     inputs
         .into_iter()
         .map(|s| {
-            let mut days = s.days;
+            let repeat = s.repeat.unwrap_or(Repeat::Weekly);
+            let mut days = repeat.fixed_days().map_or(s.days, <[u8]>::to_vec);
             days.sort_unstable();
             days.dedup();
-            if days.is_empty() || days.iter().any(|d| !(1..=7).contains(d)) {
+            if (days.is_empty() && repeat.uses_days()) || days.iter().any(|d| !(1..=7).contains(d)) {
                 bail!("{}", t("jours de planification invalides", "invalid schedule days"));
             }
             let valid_time = s
@@ -960,14 +961,8 @@ fn validate_schedules(inputs: Vec<ScheduleInput>, previous: &[Schedule]) -> Resu
             if !valid_time {
                 bail!("{}", tr!("heure invalide : {}", "invalid time: {}", s.time));
             }
-            if let Some(fixed) = s.repeat.and_then(Repeat::fixed_days) {
-                days = fixed.to_vec();
-            }
             // Date de référence : seulement pour les périodicités qui la comptent, aujourd'hui à défaut.
-            let start = s
-                .repeat
-                .is_some_and(Repeat::needs_start)
-                .then(|| s.start.unwrap_or_else(|| chrono::Local::now().date_naive()));
+            let start = repeat.needs_start().then(|| s.start.unwrap_or_else(|| chrono::Local::now().date_naive()));
             let id = s.id.unwrap_or_else(|| store::new_id(6));
             let last_run = previous.iter().find(|p| p.id == id).and_then(|p| p.last_run);
             Ok(Schedule { id, days, time: s.time, enabled: s.enabled, last_run, repeat: s.repeat, start })
@@ -1948,6 +1943,9 @@ mod tests {
         assert_eq!(s[1].start, start);
         assert!(s[2].start.is_some(), "date de référence par défaut");
         assert_eq!((s[3].repeat, s[3].start), (None, None), "ancien format conservé");
+        let without_days = |repeat| validate_schedules(vec![input(vec![], "08:00", Some(repeat), start)], &[]);
+        assert!(without_days(Repeat::Monthly).is_ok(), "les jours cochés ne comptent pas");
+        assert!(without_days(Repeat::Biweekly).is_err());
         let unknown: Result<ScheduleInput, _> =
             serde_json::from_str(r#"{"days":[1],"time":"08:00","repeat":"fortnightly"}"#);
         assert!(unknown.is_err());

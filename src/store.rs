@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc, Weekday};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
@@ -176,8 +176,6 @@ pub struct Schedule {
 pub enum Repeat {
     /// Une seule fois, à la date de référence.
     Never,
-    /// Chaque heure, de l'heure choisie jusqu'à minuit, les jours cochés.
-    Hourly,
     Daily,
     Weekdays,
     Weekends,
@@ -601,20 +599,14 @@ fn hash(password: &str) -> Result<String> {
 }
 
 impl Repeat {
-    /// Écart en mois entre deux impressions, pour les périodicités calendaires.
-    fn months(self) -> Option<u32> {
-        match self {
-            Repeat::Monthly => Some(1),
-            Repeat::Quarterly => Some(3),
-            Repeat::Semiannual => Some(6),
-            Repeat::Yearly => Some(12),
-            _ => None,
-        }
-    }
-
     /// La périodicité se compte à partir d'une date de référence (`Schedule::start`).
     pub fn needs_start(self) -> bool {
-        matches!(self, Repeat::Never | Repeat::Biweekly) || self.months().is_some()
+        !matches!(self, Repeat::Daily | Repeat::Weekdays | Repeat::Weekends | Repeat::Weekly)
+    }
+
+    /// Les jours cochés décident des impressions (ailleurs, ils sont imposés ou sans effet).
+    pub fn uses_days(self) -> bool {
+        matches!(self, Repeat::Weekly | Repeat::Biweekly)
     }
 
     /// Jours imposés par la périodicité, quels que soient les jours cochés.
@@ -636,68 +628,53 @@ impl Schedule {
     }
 
     /// Comme `due`, dans un fuseau horaire quelconque (les tests en fixent un).
-    pub fn due_in<Tz: TimeZone>(&self, now: &DateTime<Tz>, grace: Duration) -> Option<DateTime<Utc>> {
+    fn due_in<Tz: TimeZone>(&self, now: &DateTime<Tz>, grace: Duration) -> Option<DateTime<Utc>> {
         if !self.enabled {
             return None;
         }
         let (h, m) = self.time.split_once(':')?;
         let time = NaiveTime::from_hms_opt(h.parse().ok()?, m.parse().ok()?, 0)?;
-        let tz = &now.timezone();
-        let utc_now = now.with_timezone(&Utc);
         let today = now.date_naive();
+        let utc_now = now.to_utc();
         // La veille aussi : une échéance de 23 h 55 part encore à 0 h 05.
-        [today.pred_opt()?, today]
+        [today, today.pred_opt()?]
             .into_iter()
             .filter(|&date| self.occurs_on(date))
-            .flat_map(|date| self.times(time).into_iter().filter_map(move |t| local_instant(tz, date, t)))
-            .filter(|&due| utc_now >= due && utc_now - due <= grace && self.last_run.is_none_or(|last| last < due))
-            .max()
-    }
-
-    /// Heures d'impression d'une journée : l'heure choisie, ou chaque heure jusqu'à minuit.
-    fn times(&self, first: NaiveTime) -> Vec<NaiveTime> {
-        if self.repeat != Some(Repeat::Hourly) {
-            return vec![first];
-        }
-        (first.hour()..24).filter_map(|h| NaiveTime::from_hms_opt(h, first.minute(), 0)).collect()
+            .filter_map(|date| local_instant(&now.timezone(), date, time))
+            .find(|&due| due <= utc_now && utc_now - due <= grace && self.last_run.is_none_or(|last| last < due))
     }
 
     /// La planification imprime-t-elle ce jour-là ?
     fn occurs_on(&self, date: NaiveDate) -> bool {
-        let weekday = date.weekday().number_from_monday() as u8;
-        let on_day = self.days.contains(&weekday);
+        let checked = self.days.contains(&(date.weekday().number_from_monday() as u8));
         let repeat = self.repeat.unwrap_or(Repeat::Weekly);
         if !repeat.needs_start() {
-            return on_day;
+            return checked;
         }
-        let Some(start) = self.start.filter(|&start| date >= start) else {
+        let Some(start) = self.start.filter(|&start| start <= date) else {
             return false;
         };
         match repeat {
             Repeat::Never => date == start,
+            Repeat::Daily | Repeat::Weekdays | Repeat::Weekends | Repeat::Weekly => checked,
             // Une semaine sur deux, comptée depuis le lundi de la semaine de référence.
             Repeat::Biweekly => {
-                let monday = |d: NaiveDate| d - Duration::days(i64::from(d.weekday().num_days_from_monday()));
-                on_day && (monday(date) - monday(start)).num_weeks() % 2 == 0
+                let monday = |d: NaiveDate| d.week(Weekday::Mon).first_day();
+                checked && (monday(date) - monday(start)).num_weeks() % 2 == 0
             }
-            _ => {
-                let every = repeat.months().unwrap_or(1);
-                let elapsed = (date.year() - start.year()) * 12 + date.month() as i32 - start.month() as i32;
-                // Le 31 devient le dernier jour des mois plus courts, le 29 février le 28 hors bissextiles.
-                elapsed % every as i32 == 0 && date.day() == start.day().min(days_in_month(date))
-            }
+            Repeat::Monthly => every_months(1, start, date),
+            Repeat::Quarterly => every_months(3, start, date),
+            Repeat::Semiannual => every_months(6, start, date),
+            Repeat::Yearly => every_months(12, start, date),
         }
     }
 }
 
-/// Nombre de jours du mois de `date`.
-fn days_in_month(date: NaiveDate) -> u32 {
-    let next = if date.month() == 12 {
-        NaiveDate::from_ymd_opt(date.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(date.year(), date.month() + 1, 1)
-    };
-    next.and_then(|d| d.pred_opt()).map_or(31, |d| d.day())
+/// `date` tombe-t-elle un nombre entier de périodes de `months` mois après `start` ? Le 31 devient
+/// le dernier jour des mois plus courts, le 29 février le 28 hors années bissextiles.
+fn every_months(months: i32, start: NaiveDate, date: NaiveDate) -> bool {
+    let elapsed = (date.year() - start.year()) * 12 + date.month0() as i32 - start.month0() as i32;
+    elapsed % months == 0 && date.day() == start.day().min(u32::from(date.num_days_in_month()))
 }
 
 /// Instant d'une heure locale, changements d'heure compris : une heure sautée au passage à l'heure
@@ -821,13 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn hourly_prints_every_hour_until_midnight() {
-        let s = repeating(Repeat::Hourly, &[3], "20:30", None);
-        let hours: Vec<_> = run(s, date(2026, 10, 6), date(2026, 10, 8)).iter().map(|t| t.to_string()).collect();
-        assert_eq!(hours, ["2026-10-07 20:30:00", "2026-10-07 21:30:00", "2026-10-07 22:30:00", "2026-10-07 23:30:00"]);
-    }
-
-    #[test]
     fn daily_weekdays_and_weekends_follow_their_days() {
         let week = (date(2026, 10, 5), date(2026, 10, 11)); // lundi → dimanche
         let count = |repeat: Repeat| {
@@ -910,9 +880,6 @@ mod tests {
         let times: Vec<_> =
             run(s, date(2026, 10, 24), date(2026, 10, 26)).iter().map(|t| t.time().to_string()).collect();
         assert_eq!(times, ["08:00:00"; 3]);
-        // Toutes les heures, le jour du passage à l'heure d'hiver : 1 h 30, 2 h 30 (une fois), 3 h 30.
-        let s = repeating(Repeat::Hourly, &[7], "01:30", None);
-        assert_eq!(run(s, date(2026, 10, 25), date(2026, 10, 25)).len(), 23);
     }
 
     #[test]

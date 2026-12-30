@@ -287,7 +287,7 @@ France, nommés en anglais.
   rédigés qu'à l'impression.
 - **Mes tickets** : les tickets enregistrés (presets), à imprimer en un geste, à partager avec
   la famille et à **planifier** (jours et heure). **Répété** règle la fréquence : jamais (une
-  fois, à une date), toutes les heures, tous les jours, jours de semaine, week-ends, toutes les
+  fois, à une date), tous les jours, jours de semaine, week-ends, toutes les
   semaines, toutes les 2 semaines, tous les mois, tous les 3 ou 6 mois, tous les ans. Les
   répétitions mensuelles et plus longues partent d'une date de référence : le 31 devient le
   dernier jour des mois plus courts, le 29 février le 28 hors années bissextiles. Une échéance

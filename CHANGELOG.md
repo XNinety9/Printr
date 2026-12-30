@@ -21,7 +21,7 @@ Koenig, Tolbert Lanston…
   unreadable black band), also set in the app (My account → Settings → Section headers): the title is
   printed in bold over a rule, with no black band. Without the setting, nothing changes.
 - **Repeat for schedules**: a “Repeat” button next to the days, with never (once, on a date), every
-  hour, every day, weekdays, weekends, every week, every 2 weeks, every month, every 3 or 6 months and
+  day, weekdays, weekends, every week, every 2 weeks, every month, every 3 or 6 months and
   every year. A panel under the days on a computer, a floating menu on a phone. Monthly and longer
   repeats keep the day of their start date (the 31st becomes the last day of shorter months, February 29
   becomes February 28 outside leap years). Existing schedules are unchanged.

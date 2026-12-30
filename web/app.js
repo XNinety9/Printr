@@ -903,37 +903,38 @@ function daysLabel(days) {
 const timeLabel = (t) => T(t.replace(':', ' h '), t);
 
 // Périodicités, dans l'ordre du sélecteur (mêmes valeurs que `store::Repeat` côté serveur).
-// `days` : jours imposés ; `start` : se compte à partir d'une date de référence.
+// `days` : jours imposés ; `start` : se compte à partir d'une date de référence. Sans `start`, la
+// périodicité ne fait que choisir des jours de la semaine.
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
+const WORK_DAYS = [1, 2, 3, 4, 5];
+const WEEKEND_DAYS = [6, 7];
 const REPEATS = [
   { value: 'never', label: T('Jamais', 'Never'), start: true },
-  { value: 'hourly', label: T('Toutes les heures', 'Every hour') },
   { value: 'daily', label: T('Tous les jours', 'Every day'), days: ALL_DAYS },
-  { value: 'weekdays', label: T('Jours de semaine', 'Weekdays'), days: [1, 2, 3, 4, 5] },
-  { value: 'weekends', label: T('Week-ends', 'Weekends'), days: [6, 7] },
+  { value: 'weekdays', label: T('Jours de semaine', 'Weekdays'), days: WORK_DAYS },
+  { value: 'weekends', label: T('Week-ends', 'Weekends'), days: WEEKEND_DAYS },
   { value: 'weekly', label: T('Toutes les semaines', 'Every week') },
   { value: 'biweekly', label: T('Toutes les 2 semaines', 'Every 2 weeks'), start: true },
-  { value: 'monthly', label: T('Tous les mois', 'Every month'), start: true, calendar: true },
-  { value: 'quarterly', label: T('Tous les 3 mois', 'Every 3 months'), start: true, calendar: true },
-  { value: 'semiannual', label: T('Tous les 6 mois', 'Every 6 months'), start: true, calendar: true },
-  { value: 'yearly', label: T('Tous les ans', 'Every year'), start: true, calendar: true },
+  { value: 'monthly', label: T('Tous les mois', 'Every month'), start: true },
+  { value: 'quarterly', label: T('Tous les 3 mois', 'Every 3 months'), start: true },
+  { value: 'semiannual', label: T('Tous les 6 mois', 'Every 6 months'), start: true },
+  { value: 'yearly', label: T('Tous les ans', 'Every year'), start: true },
 ];
 const REPEAT = Object.fromEntries(REPEATS.map((r) => [r.value, r]));
-// Périodicités qui ne font que choisir des jours de la semaine : elles suivent les jours cochés.
-const DAY_REPEATS = new Set(['daily', 'weekdays', 'weekends', 'weekly']);
+// Les jours cochés comptent-ils pour cette périodicité ?
+const usesDays = (r) => !r.start || r.value === 'biweekly';
 
 // Périodicité affichée. Sans `repeat` (planifications d'avant), on la déduit des jours cochés :
 // c'est toujours « chaque semaine, ces jours-là ».
 function repeatOf(s) {
-  if (s.repeat) return s.repeat;
-  const d = [...s.days].sort().join('');
-  return d === '1234567' ? 'daily' : d === '12345' ? 'weekdays' : d === '67' ? 'weekends' : 'weekly';
+  const sameDays = (days) => days.length === s.days.length && days.every((d) => s.days.includes(d));
+  return REPEAT[s.repeat] || REPEATS.find((r) => r.days && sameDays(r.days)) || REPEAT.weekly;
 }
 
 // Changement des jours cochés : une périodicité « jours de la semaine » suit les nouveaux jours.
 function withDays(s, days) {
-  if (!s.repeat || !DAY_REPEATS.has(s.repeat)) return { days };
-  return { days, repeat: repeatOf({ days }) };
+  if (!s.repeat || repeatOf(s).start) return { days };
+  return { days, repeat: repeatOf({ days }).value };
 }
 
 const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -946,16 +947,15 @@ function withRepeat(s, repeat) {
 
 function scheduleLabel(s) {
   const time = timeLabel(s.time);
-  const r = repeatOf(s);
-  if (DAY_REPEATS.has(r)) return `${daysLabel(s.days)} · ${time}`;
-  const { label } = REPEAT[r];
-  if (r === 'hourly') return `${daysLabel(s.days)} · ${label} · ${T('dès', 'from')} ${time}`;
-  if (r === 'biweekly') return `${label} · ${daysLabel(s.days)} · ${time}`;
-  const start = s.start && new Date(`${s.start}T00:00`);
-  if (!start) return `${label} · ${time}`;
-  if (r === 'never') return `${start.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })} · ${time}`;
-  const day = r === 'yearly' ? start.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' }) : start.getDate();
-  return `${label} · ${T('le', r === 'yearly' ? 'on' : 'on the')} ${day} · ${time}`;
+  const { value, label, start: dated } = repeatOf(s);
+  if (!dated) return `${daysLabel(s.days)} · ${time}`;
+  if (value === 'biweekly') return `${label} · ${daysLabel(s.days)} · ${time}`;
+  if (!s.start) return `${label} · ${time}`;
+  const start = new Date(`${s.start}T00:00`);
+  const format = (options) => start.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', ...options });
+  if (value === 'never') return `${format({ year: 'numeric' })} · ${time}`;
+  const day = value === 'yearly' ? `${T('le', 'on')} ${format()}` : `${T('le', 'on the')} ${start.getDate()}`;
+  return `${label} · ${day} · ${time}`;
 }
 
 // ============================================================================
@@ -1957,21 +1957,20 @@ const MENU_MARGIN = 16;
 // Bouton « Répété » et choix de la périodicité : panneau horizontal sous les jours sur ordinateur,
 // menu flottant vertical ancré au bouton sur téléphone. Une seule liste, un seul état ; seule la
 // présentation change, par CSS (le menu flottant est seulement placé ici, à l'ouverture).
-function RepeatSelector({ value, onChange }) {
+function RepeatSelector({ current, onChange }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState(null);
   const root = useRef();
   const trigger = useRef();
   const list = useRef();
   const id = useMemo(() => `repeat-${uid()}`, []);
-  const current = REPEAT[value] || REPEAT.weekly;
 
   const close = (refocus) => {
     setOpen(false);
     if (refocus) trigger.current?.focus();
   };
   const choose = (v) => {
-    if (v !== value) onChange(v);
+    if (v !== current.value) onChange(v);
     close(true);
   };
 
@@ -2034,12 +2033,10 @@ function RepeatSelector({ value, onChange }) {
       onKeyDown=${(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } if (e.key === 'Escape' && open) { e.stopPropagation(); close(true); } }}>
       <${Icon} name="repeat" size=${16} />
       <span>${T('Répété', 'Repeat')}</span>
-      ${DAY_REPEATS.has(current.value) ? html`<span class="visually-hidden">${current.label}</span>` : html`<span class="repeat-value">${current.label}</span>`}
+      <span class=${current.start ? 'repeat-value' : 'visually-hidden'}>${current.label}</span>
     </button>
     ${open && html`<div class="repeat-options" id=${id} ref=${list} role="listbox" aria-label=${T('Répété', 'Repeat')} data-placed=${place ? '' : undefined}
-      style=${place ? { left: `${place.left}px`, width: `${place.width}px`, top: place.top !== undefined ? `${place.top}px` : 'auto',
-        bottom: place.bottom !== undefined ? `${place.bottom}px` : 'auto', maxHeight: `${place.maxHeight}px` } : undefined}
-      onKeyDown=${onKeyDown}>
+      style=${place || undefined} onKeyDown=${onKeyDown}>
       ${REPEATS.map((r) => html`<button type="button" role="option" key=${r.value} aria-selected=${r.value === current.value}
         tabindex=${r.value === current.value ? 0 : -1} onClick=${() => choose(r.value)}>
         <span class="repeat-check" aria-hidden="true">${r.value === current.value && html`<${Icon} name="check" size=${16} />`}</span>${r.label}
@@ -2057,12 +2054,12 @@ function ScheduleEditor({ schedules, onChange }) {
   };
   return html`<div>
     ${schedules.map((s, i) => {
-      const repeat = REPEAT[repeatOf(s)];
+      const repeat = repeatOf(s);
       return html`<div class="schedule" key=${s.id || i}>
       <div class="row wrap schedule-line">
-        <div class="days ${repeat.calendar || repeat.value === 'never' ? 'unused' : ''}">${DAY_LETTERS.map((l, k) => html`<button type="button" class=${s.days.includes(k + 1) ? 'on' : ''}
+        <div class="days ${usesDays(repeat) ? '' : 'unused'}">${DAY_LETTERS.map((l, k) => html`<button type="button" class=${s.days.includes(k + 1) ? 'on' : ''}
           aria-label=${DAY_NAMES[k]} onClick=${() => toggleDay(i, k + 1)}>${l}</button>`)}</div>
-        <${RepeatSelector} value=${repeat.value} onChange=${(v) => update(i, withRepeat(s, v))} />
+        <${RepeatSelector} current=${repeat} onChange=${(v) => update(i, withRepeat(s, v))} />
         <${TimePicker} value=${s.time} onChange=${(time) => update(i, { time })} />
       </div>
       ${repeat.start && html`<label class="repeat-start">
@@ -2072,9 +2069,9 @@ function ScheduleEditor({ schedules, onChange }) {
       </label>`}
       <div class="row" style="margin-top:8px">
         <div class="quick-days">
-          <button type="button" class="btn ghost small" onClick=${() => setDays(i, [1, 2, 3, 4, 5, 6, 7])}>${T('Tous les jours', 'Every day')}</button>
-          <button type="button" class="btn ghost small" onClick=${() => setDays(i, [1, 2, 3, 4, 5])}>${T('En semaine', 'Weekdays')}</button>
-          <button type="button" class="btn ghost small" onClick=${() => setDays(i, [6, 7])}>${T('Week-end', 'Weekend')}</button>
+          <button type="button" class="btn ghost small" onClick=${() => setDays(i, ALL_DAYS)}>${T('Tous les jours', 'Every day')}</button>
+          <button type="button" class="btn ghost small" onClick=${() => setDays(i, WORK_DAYS)}>${T('En semaine', 'Weekdays')}</button>
+          <button type="button" class="btn ghost small" onClick=${() => setDays(i, WEEKEND_DAYS)}>${T('Week-end', 'Weekend')}</button>
         </div>
         <span class="grow"></span>
         <label class="switch" style="padding:0"><input type="checkbox" checked=${s.enabled} onChange=${(e) => update(i, { enabled: e.target.checked })} /><span class="track"></span></label>
@@ -2091,7 +2088,10 @@ function SaveSheet({ state, onSave, onClose, focusSchedule }) {
   const [draft, setDraft] = useState({ name: state.name, icon: state.icon, shared: state.shared, schedules: clone(state.schedules) });
   const [busy, setBusy] = useState(false);
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
-  const invalid = draft.schedules.some((s) => !s.days.length || !s.time || (REPEAT[repeatOf(s)].start && !s.start));
+  const invalid = draft.schedules.some((s) => {
+    const repeat = repeatOf(s);
+    return !s.time || (usesDays(repeat) && !s.days.length) || (repeat.start && !s.start);
+  });
   const ai = usesAi(state.blocks.map((b) => b.data));
   const save = async () => { setBusy(true); try { await onSave(draft); onClose(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
   return html`<${Sheet} title=${state.id ? T('Réglages du ticket', 'Ticket settings') : T('Enregistrer le ticket', 'Save ticket')} onClose=${onClose} footer=${html`
