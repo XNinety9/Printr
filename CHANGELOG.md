@@ -20,12 +20,21 @@ Koenig, Tolbert Lanston…
 - **`PRINTR_HEADER_STYLE=plain`** for printers that garble reversed text (section headers come out as an
   unreadable black band), also set in the app (My account → Settings → Section headers): the title is
   printed in bold over a rule, with no black band. Without the setting, nothing changes.
+- **Repeat for schedules**: a “Repeat” button next to the days, with never (once, on a date), every
+  day, weekdays, weekends, every week, every 2 weeks, every month, every 3 or 6 months and
+  every year. A panel under the days on a computer, a floating menu on a phone. Monthly and longer
+  repeats keep the day of their start date (the 31st becomes the last day of shorter months, February 29
+  becomes February 28 outside leap years). Existing schedules are unchanged.
 
 ### Changed
 - **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
   scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
 
 ### Fixed
+- **Schedules at a time skipped or repeated by a daylight saving change** (2:30 on the last Sunday of
+  March or October in Paris) never printed. They now print at 3:30 in spring, and once in autumn. A
+  schedule a few minutes before midnight also still prints just after midnight, within the usual 15
+  minutes.
 - **Mental math, anagram, categories, word search and glitch on 576-dot paper**
   (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
   follow the paper's column count. Nothing changes on 512-dot paper.
