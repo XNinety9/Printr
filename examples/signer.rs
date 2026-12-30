@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use minisign::{KeyPair, PublicKey, PublicKeyBox, SecretKeyBox, SignatureBox};
+use minisign::{KeyAlgorithm, KeyPair, PublicKey, PublicKeyBox, SecretKeyBox, SignatureBox};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -30,10 +30,11 @@ fn keygen(dir: &Path) -> Result<()> {
         return Err(format!("{} existe déjà : je ne l'écrase pas", secret.display()).into());
     }
     let pw = password("Mot de passe de la clé privée (vide : clé de test non chiffrée) : ")?;
+    // Ed25519, et non SLH-DSA (le défaut de minisign 0.10.1) : minisign-verify, côté Printr, ne lit que lui.
     let KeyPair { pk, sk } = if pw.is_empty() {
-        KeyPair::generate_unencrypted_keypair()?
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)?
     } else {
-        KeyPair::generate_encrypted_keypair(Some(pw))?
+        KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, Some(pw))?
     };
     fs::write(&public, pk.to_box()?.into_string())?;
     let mut file = File::create(&secret)?;

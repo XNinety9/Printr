@@ -19,11 +19,10 @@ feed-rs = "3.0.0"
 image = "0.25"
 libc = "0.2"
 minisign-verify = "0.3"
-qrcode = { version = "0.14.1", default-features = false }
+qrcode = { version = "0.15.0", default-features = false }
 rand = "0.10.3"
 rpassword = "7.5.4"
 rrule = "0.14.0"
-rss = "2.1.2"
 rumqttc = { package = "rumqttc-v4-next", version = "0.34.0", default-features = false, features = ["use-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }

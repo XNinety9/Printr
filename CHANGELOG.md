@@ -9,23 +9,40 @@ Pierre-Simon Fournier, Johannes Gutenberg, Richard Hoe, Frederic Ives, Nicolas J
 Koenig, Tolbert Lanston…
 
 ## [Unreleased]
+- **rotating images** add a 'Rotate' button in the crop dialog of Photo block. Also update photo formats:
+  'original', 'square', '3/4', '9/16'.
 
 ### Added
 - **`PRINTR_PAPER_WIDTH=576`** for 80 mm printers at 203 dpi (most brands other than the TM-T88), also
   set in the app (My account → Settings → Paper width): tickets printed 64 mm wide and off-center there.
   Text now uses 48 columns in font A and 64 in font B, and images narrower than the paper are centered
   when printed, so drawn blocks keep their 512-dot layout. Without the setting, nothing changes.
+- **`PRINTR_HEADER_STYLE=plain`** for printers that garble reversed text (section headers come out as an
+  unreadable black band), also set in the app (My account → Settings → Section headers): the title is
+  printed in bold over a rule, with no black band. Without the setting, nothing changes.
 - **Repeat for schedules**: a “Repeat” button next to the days, with never (once, on a date), every
   hour, every day, weekdays, weekends, every week, every 2 weeks, every month, every 3 or 6 months and
   every year. A panel under the days on a computer, a floating menu on a phone. Monthly and longer
   repeats keep the day of their start date (the 31st becomes the last day of shorter months, February 29
   becomes February 28 outside leap years). Existing schedules are unchanged.
 
+### Changed
+- **Nonogram**: the grid is larger (cells sized from the clues, 36 to 44 dots instead of 30, digits at
+  scale 3) and centered; it used to sit against the right edge with a wide empty margin on the left.
+
 ### Fixed
 - **Schedules at a time skipped or repeated by a daylight saving change** (2:30 on the last Sunday of
   March or October in Paris) never printed. They now print at 3:30 in spring, and once in autumn. A
   schedule a few minutes before midnight also still prints just after midnight, within the usual 15
   minutes.
+- **Mental math, anagram, categories, word search and glitch on 576-dot paper**
+  (`PRINTR_PAPER_WIDTH=576`): their lines were laid out for 42 columns and came out off-center. They now
+  follow the paper's column count. Nothing changes on 512-dot paper.
+
+### Security
+- **Dependencies updated**, including serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650: JSON
+  validation and stack overflow on untrusted input) and url 2.5.9 (RUSTSEC-2026-0592), and crates
+  withdrawn from crates.io replaced. The unused `rss` dependency is gone.
 
 ## [2.0.2] “Mergenthaler” - 2026-10-26
 
